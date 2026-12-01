@@ -254,13 +254,16 @@ func TestDecodeCountsDevicesOnly(t *testing.T) {
 
 // TestWhatDevicesWrite: a description is read as devices write them: a
 // byte order mark ahead of it, names in another case, text around it,
-// an encoding of one byte a character, and whatever follows its end.
+// an encoding of one byte a character, and whatever follows its end,
+// which is not read: not text, and not devices deeper than a description
+// may nest them.
 func TestWhatDevicesWrite(t *testing.T) {
 	t.Parallel()
 
 	for name, written := range map[string]string{
 		"a byte order mark": "\xef\xbb\xbf" + upnptest.Description,
 		"whatever follows":  upnptest.Description + "\x00\x00 trailing",
+		"devices following": upnptest.Description + "<more>" + strings.Repeat("<device><deviceList>", 17) + "</more>",
 		"names in any case": strings.NewReplacer(
 			"<UDN>", "<udn>", "</UDN>", "</udn>", "controlURL", "ControlUrl", "serviceList", "ServiceList",
 			"<root ", "<ROOT ", "</root>", "</ROOT>",
