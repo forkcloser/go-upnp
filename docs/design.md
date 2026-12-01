@@ -181,7 +181,11 @@ maker: a library for one maker's devices is written on it.
 - **A search is sent three times,** over a little more than a second, since a datagram
   may be lost, and the same search no more than once a second.
 - **What is kept is bounded:** four thousand and ninety-six advertisements, eight places
-  each, a name of five hundred and twelve bytes. Past that what is new is not taken.
+  each, a name of five hundred and twelve bytes. Past that what is new is not taken. Of
+  an advertisement the Browser keeps the headers of the last message, as they were heard
+  and read again when a handler is told, and its places while their URLs fit one message
+  between them: about twenty kilobytes at the most, whatever a device says, and about
+  eighty megabytes for all of them.
 - **The links are an interface.** `Network` tells of a host's links as they come and go,
   and a `Link` is where the group is heard and where searches leave from and are
   answered. `System` is the host's own; `ssdptest` is one in a test's process, and a

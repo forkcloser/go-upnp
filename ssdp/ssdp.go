@@ -111,14 +111,7 @@ type Advertisement struct {
 // Boot is the device's count of its starts, BOOTID.UPNP.ORG, when it
 // gives one. A change says the device started again, and that every
 // subscription to its events is gone.
-func (a Advertisement) Boot() (uint32, bool) {
-	count, err := strconv.ParseUint(strings.TrimSpace(a.Header.Get("Bootid.upnp.org")), 10, 31)
-	if err != nil {
-		return 0, false
-	}
-
-	return uint32(count), true
-}
+func (a Advertisement) Boot() (uint32, bool) { return booted(a.Header) }
 
 // Location is one place an advertisement was heard to be.
 type Location struct {
@@ -194,11 +187,15 @@ const stale = 2 * time.Second
 
 // kept is one advertisement as the Browser holds it.
 type kept struct {
-	usn    string
-	what   string
-	server string
-	header textproto.MIMEHeader
-	places map[place]*heard
+	usn  string
+	what string
+	// head is the headers of the last message heard of it, as they were
+	// heard: they are read when a handler is told of it, so that keeping
+	// them costs their bytes, whatever they are.
+	head    string
+	boot    uint32
+	counted bool
+	places  map[place]*heard
 }
 
 // place is where an advertisement was heard to be.
@@ -516,7 +513,7 @@ func (b *Browser) take(link Link, from netip.Addr, said message) {
 		b.kept[said.usn] = one
 	}
 
-	if one.places[where] == nil && len(one.places) >= maxPlaces {
+	if one.places[where] == nil && !one.takes(where) {
 		return
 	}
 
@@ -525,7 +522,7 @@ func (b *Browser) take(link Link, from netip.Addr, said message) {
 	one.places[where] = &heard{
 		from: from, local: local(link, from), ends: now.Add(said.lasts), refresh: now.Add(said.lasts / 4 * 3),
 	}
-	one.what, one.server, one.header = advertised(said), said.server, said.header
+	one.what, one.head, one.boot, one.counted = advertised(said), said.head, said.boot, said.counted
 
 	b.settle(said.usn, one)
 }
@@ -781,30 +778,63 @@ func earliest(first time.Time, others ...time.Time) time.Time {
 	return first
 }
 
-// advertisement is what a Browse is told of an advertisement that is
-// kept.
-func (k *kept) advertisement() Advertisement {
-	told := Advertisement{
-		USN: k.usn, Type: k.what, Server: k.server, Header: k.header,
-		Locations: make([]Location, 0, len(k.places)),
+// takes says whether the advertisement may be at one more place: it has
+// fewer than it may have, and their URLs, with this one, fit a message.
+func (k *kept) takes(where place) bool {
+	size := len(where.url)
+	for at := range k.places {
+		size += len(at.url)
 	}
 
-	told.UDN, _, _ = strings.Cut(k.usn, "::")
+	return len(k.places) < maxPlaces && size <= MaxMessage
+}
+
+// seen is an advertisement as a Browse saw it kept: what its handler is
+// told of, and what the next is compared with.
+type seen struct {
+	usn       string
+	what      string
+	head      string
+	boot      uint32
+	counted   bool
+	locations []Location
+}
+
+// seen is the advertisement as it is kept now.
+func (k *kept) seen() seen {
+	now := seen{
+		usn: k.usn, what: k.what, head: k.head, boot: k.boot, counted: k.counted,
+		locations: make([]Location, 0, len(k.places)),
+	}
 
 	for where, last := range k.places {
-		told.Locations = append(
-			told.Locations,
+		now.locations = append(
+			now.locations,
 			Location{URL: where.url, Interface: where.link.Interface(), Local: last.local},
 		)
 	}
 
-	slices.SortFunc(told.Locations, func(one, other Location) int {
+	slices.SortFunc(now.locations, func(one, other Location) int {
 		if one.Interface.Index != other.Interface.Index {
 			return one.Interface.Index - other.Interface.Index
 		}
 
 		return strings.Compare(one.URL, other.URL)
 	})
+
+	return now
+}
+
+// advertisement is what a handler gets: its own, to do with as it
+// likes.
+func (s seen) advertisement() Advertisement {
+	header := headers(s.head)
+	told := Advertisement{
+		USN: s.usn, Type: s.what, Server: header.Get("Server"), Header: header,
+		Locations: slices.Clone(s.locations),
+	}
+
+	told.UDN, _, _ = strings.Cut(s.usn, "::")
 
 	return told
 }

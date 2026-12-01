@@ -29,12 +29,15 @@ type message struct {
 	// the NT of an announcement, the ST of an answer.
 	usn  string
 	what string
-	// location is the description's URL, checked; server the device's
-	// word on itself; lasts how long the advertisement holds.
+	// location is the description's URL, checked; lasts how long the
+	// advertisement holds.
 	location string
-	server   string
 	lasts    time.Duration
-	header   textproto.MIMEHeader
+	// boot is the device's count of its starts, when counted says it
+	// gave one; head its headers as they were heard.
+	boot    uint32
+	counted bool
+	head    string
 }
 
 // What an advertisement may claim.
@@ -80,9 +83,10 @@ func read(datagram []byte, from netip.Addr) (message, bool) {
 	}
 
 	heard := message{
-		kind: alive, usn: header.Get("Usn"), what: header.Get("St"), server: header.Get("Server"),
-		lasts: age(header.Get("Cache-Control")), header: header,
+		kind: alive, usn: header.Get("Usn"), what: header.Get("St"),
+		lasts: age(header.Get("Cache-Control")), head: string(datagram[len(first):]),
 	}
+	heard.boot, heard.counted = booted(header)
 
 	if announced {
 		heard.what = header.Get("Nt")
@@ -107,6 +111,25 @@ func read(datagram []byte, from netip.Addr) (message, bool) {
 	heard.location = located(header.Get("Location"), from)
 
 	return heard, heard.location != ""
+}
+
+// headers reads a message's headers as they were heard. A device that
+// ends them with no empty line said everything above it all the same.
+func headers(head string) textproto.MIMEHeader {
+	header, _ := textproto.NewReader(bufio.NewReader(strings.NewReader(head))).ReadMIMEHeader()
+
+	return header
+}
+
+// booted is the count of its starts a device gives in its headers,
+// BOOTID.UPNP.ORG, when it gives one.
+func booted(header textproto.MIMEHeader) (uint32, bool) {
+	count, err := strconv.ParseUint(strings.TrimSpace(header.Get("Bootid.upnp.org")), 10, 31)
+	if err != nil {
+		return 0, false
+	}
+
+	return uint32(count), true
 }
 
 // located is the URL of a description, when it is one that may be asked
