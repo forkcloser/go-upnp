@@ -340,8 +340,6 @@ func places(document []byte) ([]place, error) {
 		reading = decoder(document)
 		within  path
 		found   []place
-		// levels is how many devices are open.
-		levels int
 	)
 
 	for {
@@ -359,8 +357,7 @@ func places(document []byte) ([]place, error) {
 				continue
 			}
 
-			levels++
-			if levels > maxNesting {
+			if within.devices > maxNesting {
 				return nil, fmt.Errorf("%w: more than %d levels of devices", ErrAnswer, maxNesting)
 			}
 
@@ -370,8 +367,12 @@ func places(document []byte) ([]place, error) {
 			// many devices under a long declaration the product of the two.
 			found = append(found, place{element: document[start:], scope: within.top})
 		case xml.EndElement:
-			if within.leave() {
-				levels--
+			within.leave()
+
+			// The description is its first element, which is all parse
+			// reads: what follows it has no devices of it.
+			if within.depth == 0 {
+				return found, nil
 			}
 		}
 	}
@@ -382,9 +383,11 @@ func places(document []byte) ([]place, error) {
 // in a device's list. An element a maker calls device anywhere else is
 // none.
 type path struct {
-	// top is the last element opened, and depth how many are open.
-	top   *opened
-	depth int
+	// top is the last element opened, depth how many are open, and
+	// devices how many of those are devices.
+	top     *opened
+	depth   int
+	devices int
 }
 
 // opened is an element open at a place in a description, and the one it
@@ -420,6 +423,10 @@ func (p *path) enter(element xml.StartElement) bool {
 
 	p.top = entered
 	p.depth++
+
+	if device {
+		p.devices++
+	}
 
 	return device
 }
@@ -591,18 +598,18 @@ func (o *own) Token() (xml.Token, error) {
 	return token, nil
 }
 
-// leave closes the last element opened, and says whether it was one of
-// the devices.
-func (p *path) leave() bool {
+// leave closes the last element opened.
+func (p *path) leave() {
 	if p.top == nil {
-		return false
+		return
 	}
 
-	last := p.top
-	p.top = last.within
-	p.depth--
+	if p.top.device {
+		p.devices--
+	}
 
-	return last.device
+	p.top = p.top.within
+	p.depth--
 }
 
 // resolver makes the URLs of a description absolute, and holds them to
