@@ -92,10 +92,14 @@ type subscription struct {
 // arrived is an event as it was delivered, or what was delivered in the
 // place of one and could not be read.
 type arrived struct {
-	sid   string
-	event Event
-	// counted says the device gave the event its count.
+	sid string
+	// seq is the event's count, when counted says the device gave it
+	// one; body what it carries, as it arrived: it is read when it is
+	// told, so that an event that waits costs its bytes, whatever they
+	// are.
+	seq     uint32
 	counted bool
+	body    []byte
 	// unread is why it could not be read.
 	unread error
 }
@@ -128,16 +132,15 @@ func (s *Subscriber) ServeHTTP(writer http.ResponseWriter, request *http.Request
 
 	body, err := io.ReadAll(io.LimitReader(request.Body, maxEvent+1))
 
-	var properties Arguments
-
 	switch {
 	case err != nil:
 		err = fmt.Errorf("an event that did not arrive whole: %w", err)
 	case len(body) > maxEvent:
 		err = fmt.Errorf("%w: an event of more than %d bytes", ErrAnswer, maxEvent)
 	default:
+		// Read here to answer the device, and again when it is told.
 		if body, err = normal(body); err == nil {
-			properties, err = propertySet(body)
+			_, err = propertySet(body)
 		}
 	}
 
@@ -157,9 +160,7 @@ func (s *Subscriber) ServeHTTP(writer http.ResponseWriter, request *http.Request
 
 	seq, seqErr := strconv.ParseUint(strings.TrimSpace(request.Header.Get("Seq")), 10, 32)
 
-	writer.WriteHeader(held.deliver(arrived{
-		sid: sid, counted: seqErr == nil, event: Event{Seq: uint32(seq), Properties: properties},
-	}))
+	writer.WriteHeader(held.deliver(arrived{sid: sid, seq: uint32(seq), counted: seqErr == nil, body: body}))
 }
 
 // Watch subscribes to a service's events and tells handle each one, in
@@ -293,7 +294,12 @@ func (w *watch) tell(events []arrived, handle func(Event)) error {
 			return err
 		}
 
-		handle(one.event)
+		properties, err := propertySet(one.body)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrLost, err)
+		}
+
+		handle(Event{Seq: one.seq, Properties: properties})
 	}
 
 	return nil
@@ -306,8 +312,8 @@ func (w *watch) inOrder(one arrived) error {
 		return nil
 	}
 
-	if one.event.Seq != w.next {
-		return fmt.Errorf("%w: event %d did not arrive, event %d did", ErrLost, w.next, one.event.Seq)
+	if one.seq != w.next {
+		return fmt.Errorf("%w: event %d did not arrive, event %d did", ErrLost, w.next, one.seq)
 	}
 
 	w.next++
