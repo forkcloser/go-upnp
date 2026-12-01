@@ -171,7 +171,9 @@ maker: a library for one maker's devices is written on it.
 - **An advertisement is what its name says.** An answer to a search names the type that
   was asked for, which for a device of a later version is not the type it has: the type
   is read from the USN, after the device's name.
-- **A later version serves for an earlier one,** here as in a description.
+- **A later version serves for an earlier one,** here as in a description, and by the
+  [same rule](../internal/urn/urn.go): a type has a version when it is a URN that ends
+  with digits, and no other name has one.
 - **An advertisement holds for as long as it says,** a second at least and a day at most,
   and half an hour when it says nothing that can be read. At three quarters of that time
   what is being browsed for is searched for again, so that a device whose announcements

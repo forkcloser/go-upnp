@@ -131,6 +131,21 @@ func TestFindingAService(t *testing.T) {
 			t.Errorf("Service(%q) = %+v, %t; want the one at %q", wanted, service, ok, found)
 		}
 	}
+
+	// A type that is no URN has no version: it is itself or it is not,
+	// however it ends.
+	fake.Serve(upnptest.DescriptionPath, http.StatusOK,
+		strings.Replace(upnptest.Description, upnptest.DimmingType, "room:12", 1))
+
+	if root, err = upnp.Describe(t.Context(), fake.Client(), fake.Location()); err != nil {
+		t.Fatal(err)
+	}
+
+	for wanted, found := range map[string]bool{"room:12": true, "room:3": false, "ROOM:12": false, "room:012": false} {
+		if _, ok := root.Service(wanted); ok != found {
+			t.Errorf("of a service that is a room:12, Service(%q) found = %t, want %t", wanted, ok, found)
+		}
+	}
 }
 
 // TestDecode: a maker's elements are read from the device's own element,

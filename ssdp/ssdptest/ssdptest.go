@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/forkcloser/go-upnp/internal/urn"
 	"github.com/forkcloser/go-upnp/ssdp"
 )
 
@@ -467,19 +468,5 @@ func answers(advertised, target string) (string, bool) {
 		return target, true
 	}
 
-	has, hasVersion, hasOK := version(advertised)
-	wanted, wantedVersion, wantedOK := version(target)
-
-	return target, hasOK && wantedOK && has == wanted && hasVersion >= wantedVersion
-}
-
-func version(urn string) (string, int, bool) {
-	cut := strings.LastIndexByte(urn, ':')
-	if cut < 0 || !strings.HasPrefix(urn, "urn:") {
-		return "", 0, false
-	}
-
-	number, err := strconv.Atoi(urn[cut+1:])
-
-	return urn[:cut], number, err == nil
+	return target, urn.Serves(advertised, target)
 }
