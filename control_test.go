@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	upnp "github.com/forkcloser/go-upnp"
 	"github.com/forkcloser/go-upnp/upnptest"
@@ -489,5 +490,50 @@ func TestTheClientsOwnError(t *testing.T) {
 	if err == nil || errors.Is(err, upnp.ErrAnswer) || errors.Is(err, upnp.ErrRefused) ||
 		errors.Is(err, upnp.ErrInvalid) {
 		t.Errorf("Call of a device that is gone = %v, want the client's own error", err)
+	}
+}
+
+// TestARefusalThatCannotBeRead: a status that is no success is the
+// device's refusal, a *StatusError, whatever comes with it: a body in
+// an encoding that is not read, or one longer than is read, is not an
+// answer that went wrong.
+func TestARefusalThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	fake := device(t)
+
+	for name, body := range map[string]string{
+		"in UTF-16, as it says": `<?xml version="1.0" encoding="utf-16"?><e/>`,
+		"in windows-1252":       `<?xml version="1.0" encoding="windows-1252"?><e/>`,
+		"longer than is read":   strings.Repeat("x", 4<<20+1),
+		"that is no XML":        "not found",
+	} {
+		for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+			fake.Serve(upnptest.SwitchControl, status, body)
+
+			var refused *upnp.StatusError
+
+			_, err := power(fake).Call(t.Context(), fake.Client(), "GetStatus")
+			if !errors.As(err, &refused) || refused.Status != status || !errors.Is(err, upnp.ErrRefused) ||
+				errors.Is(err, upnp.ErrAnswer) {
+				t.Errorf("a %d with a body %s: %v, want a StatusError of it", status, name, err)
+			}
+		}
+	}
+
+	// A body that does not arrive is the client's own error, under a
+	// status that is no success as under any other.
+	cut := doer(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Body:       io.NopCloser(io.MultiReader(strings.NewReader("<e>"), iotest.ErrReader(io.ErrUnexpectedEOF))),
+		}, nil
+	})
+
+	var refused *upnp.StatusError
+
+	if _, err := power(fake).Call(t.Context(), cut, "GetStatus"); !errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &refused) {
+		t.Errorf("a 500 whose body is cut short: %v, want the client's own error", err)
 	}
 }
