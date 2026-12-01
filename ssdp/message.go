@@ -84,7 +84,7 @@ func read(datagram []byte, from netip.Addr) (message, bool) {
 
 	heard := message{
 		kind: alive, usn: header.Get("Usn"), what: header.Get("St"),
-		lasts: age(header.Get("Cache-Control")), head: string(datagram[len(first):]),
+		lasts: age(header.Values("Cache-Control")), head: string(datagram[len(first):]),
 	}
 	heard.boot, heard.counted = booted(header)
 
@@ -150,9 +150,10 @@ func located(raw string, from netip.Addr) string {
 }
 
 // age is how long an advertisement holds: the max-age of its
-// CACHE-CONTROL, within bounds.
-func age(control string) time.Duration {
-	for directive := range strings.SplitSeq(control, ",") {
+// CACHE-CONTROL, within bounds. A device that says CACHE-CONTROL on
+// several lines said one list on them (RFC 9110 section 5.3).
+func age(control []string) time.Duration {
+	for directive := range strings.SplitSeq(strings.Join(control, ","), ",") {
 		name, value, found := strings.Cut(strings.TrimSpace(directive), "=")
 		if !found || !strings.EqualFold(strings.TrimSpace(name), "max-age") {
 			continue
