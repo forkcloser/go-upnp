@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/textproto"
 	"slices"
 )
 
@@ -16,7 +15,7 @@ type browse struct {
 	rouse chan struct{}
 	// told is what the handler knows of, each as it was last told. It is
 	// the Browse's own, read and written by its goroutine alone.
-	told map[string]Advertisement
+	told map[string]seen
 }
 
 // stir has the Browse look again.
@@ -30,7 +29,7 @@ func (r *browse) stir() {
 // telling is one thing a Browse has to tell its handler.
 type telling struct {
 	change Change
-	of     Advertisement
+	of     seen
 }
 
 // Browse tells handle of what is advertised under a search target:
@@ -63,7 +62,7 @@ func (b *Browser) Browse(ctx context.Context, target string, handle func(Change,
 		return fmt.Errorf("%w: the search target %q", ErrInvalid, target)
 	}
 
-	browsing := &browse{target: target, rouse: make(chan struct{}, 1), told: map[string]Advertisement{}}
+	browsing := &browse{target: target, rouse: make(chan struct{}, 1), told: map[string]seen{}}
 
 	b.mu.Lock()
 
@@ -83,7 +82,7 @@ func (b *Browser) Browse(ctx context.Context, target string, handle func(Change,
 
 	for {
 		for _, one := range b.look(browsing) {
-			handle(one.change, one.of)
+			handle(one.change, one.of.advertisement())
 		}
 
 		select {
@@ -120,14 +119,14 @@ func (b *Browser) look(browsing *browse) []telling {
 			continue
 		}
 
-		now := one.advertisement()
+		now := one.seen()
 		last, known := browsing.told[usn]
 
 		switch {
 		case !known:
-			tell = append(tell, telling{change: Found, of: handed(now)})
+			tell = append(tell, telling{change: Found, of: now})
 		case !same(last, now):
-			tell = append(tell, telling{change: Changed, of: handed(now)})
+			tell = append(tell, telling{change: Changed, of: now})
 		}
 
 		browsing.told[usn] = now
@@ -138,7 +137,7 @@ func (b *Browser) look(browsing *browse) []telling {
 			continue
 		}
 
-		tell = append(tell, telling{change: Lost, of: handed(browsing.told[usn])})
+		tell = append(tell, telling{change: Lost, of: browsing.told[usn]})
 
 		delete(browsing.told, usn)
 	}
@@ -146,26 +145,8 @@ func (b *Browser) look(browsing *browse) []telling {
 	return tell
 }
 
-// handed is an advertisement as a handler gets it: its own, to do with
-// as it likes. What the Browse compares the next with is not it.
-func handed(kept Advertisement) Advertisement {
-	kept.Locations = slices.Clone(kept.Locations)
-
-	header := make(textproto.MIMEHeader, len(kept.Header))
-	for name, values := range kept.Header {
-		header[name] = slices.Clone(values)
-	}
-
-	kept.Header = header
-
-	return kept
-}
-
 // same says whether an advertisement is where it was and its device has
 // not started again: what a handler is told of when it is not.
-func same(one, other Advertisement) bool {
-	oneBoot, oneCounted := one.Boot()
-	otherBoot, otherCounted := other.Boot()
-
-	return oneBoot == otherBoot && oneCounted == otherCounted && slices.Equal(one.Locations, other.Locations)
+func same(one, other seen) bool {
+	return one.boot == other.boot && one.counted == other.counted && slices.Equal(one.locations, other.locations)
 }
