@@ -179,6 +179,19 @@ type served struct {
 	location string
 }
 
+// itself is what the Device answers at a path of its own that no test
+// took: its description, and its switch's.
+func itself(path string) (served, bool) {
+	switch path {
+	case DescriptionPath:
+		return served{status: http.StatusOK, body: Description}, true
+	case SwitchSCPD:
+		return served{status: http.StatusOK, body: SwitchDescription}, true
+	default:
+		return served{}, false
+	}
+}
+
 // New starts a Device. Close ends it.
 func New() *Device {
 	device := &Device{
@@ -189,9 +202,6 @@ func New() *Device {
 	}
 
 	device.life, device.end = context.WithCancel(context.Background())
-
-	device.Serve(DescriptionPath, http.StatusOK, Description)
-	device.Serve(SwitchSCPD, http.StatusOK, SwitchDescription)
 
 	device.server = httptest.NewServer(http.HandlerFunc(device.handle))
 	device.client = device.server.Client()
@@ -267,6 +277,10 @@ func (d *Device) handle(writer http.ResponseWriter, request *http.Request) {
 	d.mu.Lock()
 	fixed, isFixed := d.served[request.URL.Path]
 	d.mu.Unlock()
+
+	if !isFixed {
+		fixed, isFixed = itself(request.URL.Path)
+	}
 
 	switch {
 	case isFixed:

@@ -1052,3 +1052,40 @@ func TestNotADescription(t *testing.T) {
 		t.Errorf("Describe of a device that is gone = %v, want the client's own error", err)
 	}
 }
+
+// TestAPathGivenBack: a path a test made answer its own way answers the
+// fake Device's way again once the test gives it back, the description
+// and the switch's as any other.
+func TestAPathGivenBack(t *testing.T) {
+	t.Parallel()
+
+	fake := device(t)
+
+	fake.Serve(upnptest.DescriptionPath, http.StatusNotFound, "")
+	fake.Redirect(upnptest.SwitchSCPD, http.StatusFound, "http://192.0.2.1/")
+
+	if root, err := upnp.Describe(t.Context(), fake.Client(), fake.Location()); !errors.Is(err, upnp.ErrRefused) {
+		t.Fatalf("a description taken away: %+v, %v; want ErrRefused", root, err)
+	}
+
+	if scpd, err := power(fake).Describe(t.Context(), fake.Client()); !errors.Is(err, upnp.ErrRefused) {
+		t.Fatalf("a switch's description sent elsewhere: %+v, %v; want ErrRefused", scpd, err)
+	}
+
+	fake.Serve(upnptest.DescriptionPath, 0, "")
+	fake.Serve(upnptest.SwitchSCPD, 0, "")
+
+	root, err := upnp.Describe(t.Context(), fake.Client(), fake.Location())
+	if err != nil || root.UDN != upnptest.UDN {
+		t.Errorf("the description given back: %+v, %v; want the Device's own", root, err)
+	}
+
+	scpd, err := power(fake).Describe(t.Context(), fake.Client())
+	if err != nil {
+		t.Fatalf("the switch's description given back: %v, want the Device's own", err)
+	}
+
+	if _, has := scpd.Action("SetTarget"); !has {
+		t.Errorf("the switch's description given back: %+v, want the Device's own", scpd)
+	}
+}
