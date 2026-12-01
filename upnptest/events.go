@@ -33,6 +33,9 @@ type subscriber struct {
 	callback string
 	// next is the count its next event carries.
 	next uint32
+	// first is closed once its first event, the one under the count 0,
+	// has been sent: no other goes ahead of it.
+	first chan struct{}
 }
 
 // sendTime is how long a subscriber has to take an event.
@@ -90,6 +93,10 @@ func (d *Device) Notify(changed ...upnp.Argument) []int {
 
 	statuses := make([]int, 0, len(sends))
 	for _, one := range sends {
+		// A subscriber is known from the moment it is answered, which is
+		// ahead of its first event.
+		<-one.to.first
+
 		statuses = append(
 			statuses,
 			d.deliver(one.to.callback, one.to.sid, strconv.FormatUint(uint64(one.seq), 10), propertySet(changed)),
@@ -213,6 +220,7 @@ func (d *Device) subscription(writer http.ResponseWriter, request *http.Request)
 		d.issued++
 		created = &subscriber{
 			sid: "uuid:subscription-" + strconv.Itoa(d.issued), callback: strings.Trim(asked.Callback, "<>"), next: 1,
+			first: make(chan struct{}),
 		}
 		d.subscribers = append(d.subscribers, created)
 		first = propertySet(d.state)
@@ -238,6 +246,7 @@ func (d *Device) subscription(writer http.ResponseWriter, request *http.Request)
 	if early {
 		//nolint:contextcheck // an event is the Device's to send, not the request's
 		d.deliver(created.callback, created.sid, "0", first)
+		close(created.first)
 	}
 
 	writer.Header().Set("Sid", created.sid)
@@ -250,7 +259,11 @@ func (d *Device) subscription(writer http.ResponseWriter, request *http.Request)
 
 	if !early {
 		//nolint:contextcheck // an event sent after its answer outlives the request
-		d.sending.Go(func() { d.deliver(created.callback, created.sid, "0", first) })
+		d.sending.Go(func() {
+			defer close(created.first)
+
+			d.deliver(created.callback, created.sid, "0", first)
+		})
 	}
 }
 

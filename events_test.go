@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -893,6 +894,49 @@ func TestWhatADeviceGrants(t *testing.T) {
 
 		if err := ended(t, done); !errors.Is(err, context.Canceled) {
 			t.Errorf("granted %q: the Watch ended with %v", grant, err)
+		}
+	}
+}
+
+// TestNotifiedAsSoonAsSubscribed: the test device sends a subscriber's
+// events in the order of their counts, the first one first, whenever it
+// is told to notify. A Notify that came between the device's answer to
+// a SUBSCRIBE and its first event went ahead of that event, and the
+// Watch it was sent to ended as lost; Subscribers, the one way a test
+// has of knowing a subscription is held, was no moment to notify at.
+func TestNotifiedAsSoonAsSubscribed(t *testing.T) {
+	t.Parallel()
+
+	// Which of the two sends comes first is a race: one round may miss
+	// what forty do not.
+	for range 40 {
+		fake := device(t)
+		subscriber, callback := served(t)
+		events, done, stop := watched(t, subscriber, fake, callback)
+
+		for fake.Subscribers() == 0 {
+			runtime.Gosched()
+		}
+
+		fake.Notify(upnp.Argument{Name: "Status", Value: "1"})
+
+		for _, want := range []uint32{0, 1} {
+			select {
+			case event := <-events:
+				if event.Seq != want {
+					t.Fatalf("told of event %d, want %d", event.Seq, want)
+				}
+			case err := <-done:
+				t.Fatalf("the Watch ended: %v", err)
+			case <-time.After(wait):
+				t.Fatalf("event %d was not told", want)
+			}
+		}
+
+		stop()
+
+		if err := ended(t, done); !errors.Is(err, context.Canceled) {
+			t.Fatalf("stopped, the Watch ended with %v", err)
 		}
 	}
 }
