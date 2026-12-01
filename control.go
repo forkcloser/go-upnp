@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -71,12 +72,20 @@ func (s Service) Call(ctx context.Context, client Doer, action string, in ...Arg
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
 
+	success := response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices
+
+	// Under a status that is no success the device refused, whether or
+	// not what it sent with it is something that is read. A body that did
+	// not arrive is the client's own error under any status.
 	body, err := read(response)
+	if errors.Is(err, ErrAnswer) && !success {
+		return nil, fmt.Errorf("%s: %w", action, &StatusError{Status: response.StatusCode})
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
 
-	success := response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices
 	answer, refused, err := answered(body)
 
 	switch {
