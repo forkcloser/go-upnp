@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/forkcloser/go-upnp/internal/urn"
 )
 
 // kind is what a message is, of those a control point hears.
@@ -210,28 +212,5 @@ func sayable(value string) bool {
 // for: everything, the same thing, or the same device or service type
 // at the version asked for or a later one.
 func serves(advertised, target string) bool {
-	if target == All || strings.EqualFold(advertised, target) {
-		return true
-	}
-
-	has, hasVersion, hasOK := versioned(advertised)
-	wanted, wantedVersion, wantedOK := versioned(target)
-
-	return hasOK && wantedOK && strings.EqualFold(has, wanted) && hasVersion >= wantedVersion
-}
-
-// versioned splits "urn:domain:device:kind:2" into what is ahead of its
-// version, and the version.
-func versioned(urn string) (string, int, bool) {
-	cut := strings.LastIndexByte(urn, ':')
-	if cut < 0 || !strings.HasPrefix(strings.ToLower(urn), "urn:") {
-		return "", 0, false
-	}
-
-	version, err := strconv.Atoi(urn[cut+1:])
-	if err != nil || version < 0 {
-		return "", 0, false
-	}
-
-	return urn[:cut], version, true
+	return target == All || strings.EqualFold(advertised, target) || urn.Serves(advertised, target)
 }

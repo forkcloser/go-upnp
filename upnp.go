@@ -36,6 +36,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/forkcloser/go-upnp/internal/urn"
 )
 
 // Doer does an HTTP request: an *http.Client is one.
@@ -165,36 +167,5 @@ func absolute(raw string) (*url.URL, error) {
 // later version does all an earlier one does. Types that are no URN with
 // a version are the same or are not.
 func matches(has, wanted string) bool {
-	if has == wanted {
-		return true
-	}
-
-	hasKind, hasVersion, hasOK := versioned(has)
-	wantedKind, wantedVersion, wantedOK := versioned(wanted)
-
-	return hasOK && wantedOK && strings.EqualFold(hasKind, wantedKind) && hasVersion >= wantedVersion
+	return has == wanted || urn.Serves(has, wanted)
 }
-
-// versioned splits "urn:domain:service:kind:2" into what is ahead of its
-// version, and the version.
-func versioned(kind string) (string, int, bool) {
-	cut := strings.LastIndexByte(kind, ':')
-	if cut < 0 {
-		return "", 0, false
-	}
-
-	version := 0
-
-	for _, digit := range kind[cut+1:] {
-		if digit < '0' || digit > '9' || version > maxVersion {
-			return "", 0, false
-		}
-
-		version = version*10 + int(digit-'0') //nolint:mnd // decimal
-	}
-
-	return kind[:cut], version, cut+1 < len(kind)
-}
-
-// maxVersion bounds a version read: past it is no version.
-const maxVersion = 1 << 20
