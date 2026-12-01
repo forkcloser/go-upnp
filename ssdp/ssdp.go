@@ -632,11 +632,7 @@ func (b *Browser) turn(now time.Time) time.Time {
 	next := now.Add(time.Hour)
 	targets := b.searches(now, &next)
 
-	if b.age(now, &next) {
-		for browsing := range b.browses {
-			b.ask(browsing.target)
-		}
-	}
+	b.age(now, &next)
 
 	links := make([]Link, 0, len(b.links))
 	for link := range b.links {
@@ -732,13 +728,22 @@ func (b *Browser) searches(now time.Time, next *time.Time) []string {
 	return targets
 }
 
-// age drops the places that ran out, and says whether one is about to:
-// what it is then asked after once, and set anew by what answers. next
-// is brought forward to the first moment something is due. Called with
-// the lock held.
-func (b *Browser) age(now time.Time, next *time.Time) bool {
-	stale := false
+// renew has what is advertised searched for, under the targets of the
+// Browses that find it: a search for any other would not have it said
+// again. Called with the lock held.
+func (b *Browser) renew(what string) {
+	for browsing := range b.browses {
+		if serves(what, browsing.target) {
+			b.ask(browsing.target)
+		}
+	}
+}
 
+// age drops the places that ran out, and has what is at one that is
+// about to asked after, once: it is set anew by what answers. next is
+// brought forward to the first moment something is due. Called with
+// the lock held.
+func (b *Browser) age(now time.Time, next *time.Time) {
 	for usn, one := range b.kept {
 		changed := false
 
@@ -753,7 +758,8 @@ func (b *Browser) age(now time.Time, next *time.Time) bool {
 
 			if !last.refresh.After(now) {
 				last.refresh = last.ends
-				stale = true
+
+				b.renew(one.what)
 			}
 
 			*next = earliest(*next, last.ends, last.refresh)
@@ -763,8 +769,6 @@ func (b *Browser) age(now time.Time, next *time.Time) bool {
 			b.settle(usn, one)
 		}
 	}
-
-	return stale
 }
 
 // earliest is the first of a moment and some others.
