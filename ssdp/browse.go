@@ -2,6 +2,7 @@ package ssdp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -81,17 +82,30 @@ func (b *Browser) Browse(ctx context.Context, target string, handle func(Change,
 	defer b.leave(browsing)
 
 	for {
-		for _, one := range b.look(browsing) {
-			handle(one.change, one.of.advertisement())
-		}
+		b.tell(browsing, handle)
 
 		select {
 		case <-browsing.rouse:
 		case <-ctx.Done():
 			return fmt.Errorf("browsing for %s: %w", target, context.Cause(ctx))
 		case <-b.over:
-			return fmt.Errorf("browsing for %s: %w", target, b.why())
+			// The last link broke, and what was heard on it went with it:
+			// that is told ahead of the end, whichever of the two a Browse
+			// that was busy comes back to first.
+			err := b.why()
+			if !errors.Is(err, ErrClosed) {
+				b.tell(browsing, handle)
+			}
+
+			return fmt.Errorf("browsing for %s: %w", target, err)
 		}
+	}
+}
+
+// tell tells a Browse's handler what it has not been told yet.
+func (b *Browser) tell(browsing *browse, handle func(Change, Advertisement)) {
+	for _, one := range b.look(browsing) {
+		handle(one.change, one.of.advertisement())
 	}
 }
 

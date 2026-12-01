@@ -1069,6 +1069,75 @@ func TestALinkThatBreaks(t *testing.T) {
 	}
 }
 
+// TestTheLastLinkBreaksWhileAHandlerWorks: a Browse whose handler is at
+// work when the last link breaks is told of what went with the link
+// when it comes back, and then ends. It ended with or without telling,
+// as chance had it: the word that something changed and the word that
+// all is over were both waiting for it.
+func TestTheLastLinkBreaksWhileAHandlerWorks(t *testing.T) {
+	t.Parallel()
+
+	// Which of the two it sees first is drawn: one round may miss what
+	// twenty do not.
+	for range 20 {
+		lan, host, browser := network(t, ssdp.Config{})
+
+		device := lan.Device(address("192.0.2.20"), light(1800)...)
+		device.Mute(true)
+		device.Announce()
+
+		var (
+			told    = make(chan ssdp.Change, 8)
+			working = make(chan struct{})
+			release = make(chan struct{})
+			done    = make(chan error, 1)
+		)
+
+		go func() {
+			done <- browser.Browse(t.Context(), ssdp.RootDevice, func(change ssdp.Change, _ ssdp.Advertisement) {
+				told <- change
+
+				if change == ssdp.Found {
+					close(working)
+					<-release
+				}
+			})
+		}()
+
+		<-working
+		host.Sever("en0", errBroken)
+
+		// The Browser is over when a Browse of it is refused.
+		for deadline := time.Now().Add(wait); ; time.Sleep(time.Millisecond) {
+			err := browser.Browse(t.Context(), ssdp.All, func(ssdp.Change, ssdp.Advertisement) {})
+			if errors.Is(err, errBroken) {
+				break
+			}
+
+			if time.Now().After(deadline) {
+				t.Fatalf("the Browser is not over: %v", err)
+			}
+		}
+
+		close(release)
+
+		if err := ended(t, done); !errors.Is(err, errBroken) {
+			t.Fatalf("a Browse whose last link broke = %v", err)
+		}
+
+		close(told)
+
+		var changes []ssdp.Change
+		for change := range told {
+			changes = append(changes, change)
+		}
+
+		if !slices.Equal(changes, []ssdp.Change{ssdp.Found, ssdp.Lost}) {
+			t.Fatalf("told %v, want found and then lost", changes)
+		}
+	}
+}
+
 // TestALinkTakenAway: the network taking its links away, the last one
 // too, is no failure: a Browse goes on, and finds again on what comes.
 func TestALinkTakenAway(t *testing.T) {
