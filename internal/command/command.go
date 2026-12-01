@@ -26,7 +26,8 @@ const (
 	// Done is a command that did what it was asked.
 	Done = 0
 	// Failed is one that could not: a device that is not there, one that
-	// refused, a network that is not there.
+	// has not what was asked of it, one that refused, a network that is
+	// not there.
 	Failed = 1
 	// Misused is one that was not asked properly.
 	Misused = 2
@@ -315,6 +316,18 @@ func describe(ctx context.Context, env *Environment, args []string) error {
 // errNoService is a device that has no service of the type asked for.
 var errNoService = errors.New("the device has no such service")
 
+// given says what a service lacks when its device gave no URL for what a
+// verb does. The library would refuse it as an ErrInvalid, a Service its
+// caller made wrongly, and here the device made it.
+func given(found upnp.Service, where, lacking string) error {
+	if where == "" {
+		//nolint:err113 // said once, to the one who asked, and tested for by nobody
+		return fmt.Errorf("%s has %s", found.Type, lacking)
+	}
+
+	return nil
+}
+
 // find is the service of a type, of the device described at a URL.
 func find(ctx context.Context, env *Environment, location, kind string) (upnp.Service, error) {
 	device, err := upnp.Describe(ctx, env.Client, location)
@@ -338,6 +351,10 @@ func service(ctx context.Context, env *Environment, args []string) error {
 
 	found, err := find(ctx, env, rest[0], rest[1])
 	if err != nil {
+		return err
+	}
+
+	if err = given(found, found.SCPD, "no description"); err != nil {
 		return err
 	}
 
@@ -433,6 +450,10 @@ func call(ctx context.Context, env *Environment, args []string) error {
 		return err
 	}
 
+	if err = given(found, found.Control, "no control URL"); err != nil {
+		return err
+	}
+
 	answer, err := found.Call(ctx, env.Client, rest[2], arguments...)
 	if err != nil {
 		return err //nolint:wrapcheck // the library's own word, under the verb's name
@@ -490,6 +511,10 @@ func watch(ctx context.Context, env *Environment, args []string) error {
 
 	found, err := find(ctx, env, rest[0], rest[1])
 	if err != nil {
+		return err
+	}
+
+	if err = given(found, found.Events, "no events"); err != nil {
 		return err
 	}
 

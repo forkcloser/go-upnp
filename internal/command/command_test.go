@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
@@ -195,6 +196,46 @@ func TestADevice(t *testing.T) {
 	); code != command.Failed || out != "" ||
 		failed == "" {
 		t.Errorf("a device that is gone ended %d, said %q and %q", code, out, failed)
+	}
+}
+
+// TestWhatTheDeviceDoesNotGive: a service the device gives no URL to
+// describe, call or watch at was asked for properly: the command failed,
+// it was not misused, and it says what the service lacks.
+func TestWhatTheDeviceDoesNotGive(t *testing.T) {
+	t.Parallel()
+
+	const (
+		bare     = "urn:x:service:Bare:1"
+		callback = "http://127.0.0.1:1/"
+	)
+
+	fake := device(t)
+
+	// The dimmer has no events, and says so as a service has to: with
+	// an events URL that is empty.
+	code, out, failed := run(
+		t, command.Environment{}, "watch", "--callback", callback, fake.Location(), upnptest.DimmingType,
+	)
+	if code != command.Failed || out != "" || !strings.Contains(failed, upnptest.DimmingType+" has no events") {
+		t.Errorf("watch of the dimmer ended %d, said %q and %q", code, out, failed)
+	}
+
+	fake.Serve(upnptest.DescriptionPath, http.StatusOK, `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+  <deviceType>`+upnptest.LightType+`</deviceType><UDN>`+upnptest.UDN+`</UDN>
+  <serviceList><service><serviceType>`+bare+`</serviceType></service></serviceList>
+</device></root>`)
+
+	for lacking, args := range map[string][]string{
+		"no description": {"service", fake.Location(), bare},
+		"no control URL": {"call", fake.Location(), bare, "GetStatus"},
+		"no events":      {"watch", "--callback", callback, fake.Location(), bare},
+	} {
+		code, out, failed = run(t, command.Environment{}, args...)
+		if code != command.Failed || out != "" || !strings.Contains(failed, bare+" has "+lacking) {
+			t.Errorf("%s of a service with %s ended %d, said %q and %q", args[0], lacking, code, out, failed)
+		}
 	}
 }
 
