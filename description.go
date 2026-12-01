@@ -9,6 +9,8 @@ import (
 	"io"
 	"iter"
 	"net/url"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -42,10 +44,10 @@ type Device struct {
 	Devices []Device
 
 	// source is the description that was read, from the start of the
-	// device's own element, and scope the start of an element that
-	// declares the namespaces in force there.
+	// device's own element, and scope the elements open there, which
+	// declare the namespaces in force.
 	source []byte
-	scope  string
+	scope  *opened
 }
 
 // Icon is one picture of a device.
@@ -140,20 +142,68 @@ func Describe(ctx context.Context, client Doer, location string) (*Device, error
 // as encoding/xml's Unmarshal does: how a maker's elements, which the
 // standard does not name, are read. Names are matched as the device
 // wrote them.
+//
+// A device that takes from the description above it namespaces longer
+// than it is itself, which none is known to, is read all the same, but
+// not given as it was written: Decode returns an ErrAnswer for a value
+// whose type shows a field tagged innerxml that encoding/xml would
+// fill. One the type does not show, behind an unmarshaler of the
+// value's own or an interface, stays empty, or has encoding/xml panic:
+// for such a device alone that panic is returned as an ErrAnswer, and
+// so is one of the value's own unmarshaler, which cannot be told from
+// it.
 func (d *Device) Decode(into any) error {
 	if d.source == nil {
 		return fmt.Errorf("%w: a device no description was read for", ErrInvalid)
 	}
 
 	// The element is read inside one that declares what the description
-	// declares above it: a name's namespace is part of the name, and a
-	// maker's library tells its elements from another's by it. Reading
-	// stops at the element's end, whatever follows it.
-	reading := xml.NewDecoder(io.MultiReader(strings.NewReader(d.scope), bytes.NewReader(d.source)))
-	reading.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
+	// declares above it and the device uses: a name's namespace is part
+	// of the name, and a maker's library tells its elements from
+	// another's by it. Reading stops at the element's end, whatever
+	// follows it.
+	using, size, err := used(d.source)
+	if err != nil {
+		return fmt.Errorf("%w: the device is not in its description: %w", ErrAnswer, err)
+	}
 
-	// The element that declares, and then the device's own.
-	if _, err := child(reading); err != nil {
+	scope, taken := d.scope.declaring(using), 0
+	for _, declared := range scope.Attr {
+		taken += len(declared.Value)
+	}
+
+	// Written out and read again, a namespace costs its length each time
+	// a device is read: one longer than the device is handed over as it
+	// is, with the device's own element as it was read, which has
+	// reading every device cost what the description does. No bytes are
+	// read then, and none can be kept.
+	if taken <= size+spare {
+		reading := xml.NewDecoder(io.MultiReader(strings.NewReader(written(scope)), bytes.NewReader(d.source)))
+		reading.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
+
+		return within(reading, into, false)
+	}
+
+	if keepsWritten(reflect.TypeOf(into), map[reflect.Type]bool{}) {
+		return fmt.Errorf(
+			"%w: the device's element is not given as it was written: it takes namespaces of %d bytes from above",
+			ErrAnswer, taken,
+		)
+	}
+
+	return within(xml.NewTokenDecoder(&own{reading: decoder(d.source), scope: scope}), into, true)
+}
+
+// spare is how much longer than a device the namespaces it takes from
+// above may be and still be written out for it.
+const spare = 512
+
+// within reads into a value the element inside the one that declares.
+// From tokens, where no bytes are read, a value that keeps what was
+// written is one encoding/xml may panic on, and an unmarshaler of the
+// value's own may hide one: the panic is taken there, and nowhere else.
+func within(reading *xml.Decoder, into any, tokens bool) (err error) {
+	if _, err = child(reading); err != nil {
 		return fmt.Errorf("%w: the device is not in its description: %w", ErrAnswer, err)
 	}
 
@@ -162,11 +212,70 @@ func (d *Device) Decode(into any) error {
 		return fmt.Errorf("%w: the device is not in its description", ErrAnswer)
 	}
 
+	if tokens {
+		defer func() {
+			if recover() != nil {
+				err = fmt.Errorf("%w: the device's element is not given as it was written", ErrAnswer)
+			}
+		}()
+	}
+
 	if err = reading.DecodeElement(into, element); err != nil {
 		return fmt.Errorf("decoding the device's description: %w", err)
 	}
 
 	return nil
+}
+
+// written is the start of an element as it is written.
+func written(start xml.StartElement) string {
+	var text bytes.Buffer
+
+	text.WriteString("<" + start.Name.Local)
+
+	for _, attribute := range start.Attr {
+		name := attribute.Name.Local
+		if attribute.Name.Space != "" {
+			name = attribute.Name.Space + ":" + name
+		}
+
+		text.WriteString(" " + name + `="`)
+		_ = xml.EscapeText(&text, []byte(attribute.Value))
+		text.WriteString(`"`)
+	}
+
+	text.WriteString(">")
+
+	return text.String()
+}
+
+// keepsWritten says whether a value of a type keeps an element as it
+// was written: a field tagged innerxml that encoding/xml fills, in it
+// or in what it holds.
+func keepsWritten(kind reflect.Type, seen map[reflect.Type]bool) bool {
+	for kind != nil && slices.Contains([]reflect.Kind{reflect.Pointer, reflect.Slice, reflect.Array}, kind.Kind()) {
+		kind = kind.Elem()
+	}
+
+	if kind == nil || kind.Kind() != reflect.Struct || seen[kind] {
+		return false
+	}
+
+	seen[kind] = true
+
+	for field := range kind.Fields() {
+		if !field.IsExported() && !field.Anonymous || field.Tag.Get("xml") == "-" {
+			continue
+		}
+
+		_, options, _ := strings.Cut(field.Tag.Get("xml"), ",")
+
+		if slices.Contains(strings.Split(options, ","), "innerxml") || keepsWritten(field.Type, seen) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // scopeName is the element a device's own is read inside, and xmlns the
@@ -218,11 +327,10 @@ func (d *Device) each(yield func(*Device) bool) bool {
 const maxNesting = 16
 
 // place is where a device is in its description: the description from
-// the start of the device's own element, and the start of an element
-// that declares the namespaces in force there.
+// the start of the device's own element, and the elements open there.
 type place struct {
 	element []byte
-	scope   string
+	scope   *opened
 }
 
 // places is where each device of a description is in it, in the order
@@ -256,7 +364,11 @@ func places(document []byte) ([]place, error) {
 				return nil, fmt.Errorf("%w: more than %d levels of devices", ErrAnswer, maxNesting)
 			}
 
-			found = append(found, place{element: document[start:], scope: within.scope()})
+			// The open elements as they are, shared by every device under
+			// them: what they declare is written out when a device is
+			// decoded, not once a device here, which costs a description of
+			// many devices under a long declaration the product of the two.
+			found = append(found, place{element: document[start:], scope: within.top})
 		case xml.EndElement:
 			if within.leave() {
 				levels--
@@ -270,86 +382,225 @@ func places(document []byte) ([]place, error) {
 // in a device's list. An element a maker calls device anywhere else is
 // none.
 type path struct {
-	open []opened
+	// top is the last element opened, and depth how many are open.
+	top   *opened
+	depth int
 }
 
+// opened is an element open at a place in a description, and the one it
+// is in. It is not changed once made: the devices under it keep it.
 type opened struct {
 	name   string
 	device bool
-	// declared is the namespaces the element declares, as attributes.
-	declared []xml.Attr
+	// declared is the namespaces the element declares, by prefix, the
+	// one of names with no prefix under none.
+	declared map[string]string
+	within   *opened
 }
 
 // enter opens an element, and says whether it is one of the devices.
 func (p *path) enter(element xml.StartElement) bool {
-	const listed = 2 // a list, and the device it is in
-
 	name := strings.ToLower(element.Name.Local)
-	depth := len(p.open)
-	device := name == "device" &&
-		(depth == 1 || depth >= listed && p.open[depth-1].name == "devicelist" && p.open[depth-listed].device)
 
-	entered := opened{name: name, device: device}
+	// The root's own, or one in a list that is in a device.
+	device := name == "device" &&
+		(p.depth == 1 || p.depth > 1 && p.top.name == "devicelist" && p.top.within.device)
+
+	entered := &opened{name: name, device: device, within: p.top}
 
 	for _, attribute := range element.Attr {
-		if attribute.Name.Space == xmlns || attribute.Name.Space == "" && attribute.Name.Local == xmlns {
-			entered.declared = append(entered.declared, attribute)
+		if prefix, declares := declaration(attribute); declares {
+			if entered.declared == nil {
+				entered.declared = map[string]string{}
+			}
+
+			entered.declared[prefix] = attribute.Value
 		}
 	}
 
-	p.open = append(p.open, entered)
+	p.top = entered
+	p.depth++
 
 	return device
 }
 
-// scope is the start of an element that declares every namespace the
-// open elements declare, a later declaration over an earlier one of its
-// name.
-func (p *path) scope() string {
-	var (
-		names  []string
-		values = map[string]string{}
-	)
+// declaration is the prefix an attribute declares a namespace for, none
+// for the namespace of names with no prefix, when it declares one.
+func declaration(attribute xml.Attr) (string, bool) {
+	switch {
+	case attribute.Name.Space == xmlns:
+		return attribute.Name.Local, true
+	case attribute.Name.Space == "" && attribute.Name.Local == xmlns:
+		return "", true
+	default:
+		return "", false
+	}
+}
 
-	for _, element := range p.open {
-		for _, attribute := range element.declared {
-			name := xmlns
-			if attribute.Name.Space != "" {
-				name += ":" + attribute.Name.Local
+// declaring is the start of an element that declares, of those prefixes,
+// the ones an element or one it is in declares, each as the nearest
+// declares it.
+func (o *opened) declaring(prefixes []string) xml.StartElement {
+	start := xml.StartElement{Name: xml.Name{Local: scopeName}}
+
+	for _, prefix := range prefixes {
+		for element := o; element != nil; element = element.within {
+			space, declared := element.declared[prefix]
+			if !declared {
+				continue
 			}
 
-			if _, declared := values[name]; !declared {
-				names = append(names, name)
+			name := xml.Name{Space: xmlns, Local: prefix}
+			if prefix == "" {
+				name = xml.Name{Local: xmlns}
 			}
 
-			values[name] = attribute.Value
+			start.Attr = append(start.Attr, xml.Attr{Name: name, Value: space})
+
+			break
 		}
 	}
 
-	var start bytes.Buffer
+	return start
+}
 
-	start.WriteString("<" + scopeName)
+// used is the prefixes a device's own element uses and does not declare
+// itself, none among them when it has a name with no prefix where it
+// declares no namespace for such: what it takes from the elements it is
+// in. And how many bytes the element is.
+func used(source []byte) ([]string, int, error) {
+	reading, using := decoder(source), uses{taken: map[string]bool{"xml": true}, declared: map[string]int{}}
 
-	for _, name := range names {
-		start.WriteString(" " + name + `="`)
-		_ = xml.EscapeText(&start, []byte(values[name]))
-		start.WriteString(`"`)
+	for {
+		token, err := reading.RawToken()
+		if err != nil {
+			return nil, 0, fmt.Errorf("%w", err)
+		}
+
+		switch element := token.(type) {
+		case xml.StartElement:
+			using.start(element)
+		case xml.EndElement:
+			if len(using.open) == 0 {
+				return nil, 0, fmt.Errorf("%w: an element ends that did not start", ErrAnswer)
+			}
+
+			if using.end() {
+				return using.found, int(reading.InputOffset()), nil
+			}
+		}
+	}
+}
+
+// uses is the prefixes found so far, as an element is read.
+type uses struct {
+	found []string
+	// taken is the prefixes that are found or need no declaration.
+	taken map[string]bool
+	// declared counts, for each prefix, the open elements that declare
+	// it, and open is what each open element declares.
+	declared map[string]int
+	open     [][]string
+}
+
+// start opens an element: what it declares is its own from here to its
+// end, and what it uses of the rest is found.
+func (u *uses) start(element xml.StartElement) {
+	var own []string
+
+	names := []string{element.Name.Space}
+
+	for _, attribute := range element.Attr {
+		if prefix, declares := declaration(attribute); declares {
+			own = append(own, prefix)
+			u.declared[prefix]++
+		} else if attribute.Name.Space != "" {
+			names = append(names, attribute.Name.Space)
+		}
 	}
 
-	start.WriteString(">")
+	u.open = append(u.open, own)
 
-	return start.String()
+	for _, prefix := range names {
+		if u.declared[prefix] == 0 && !u.taken[prefix] {
+			u.taken[prefix] = true
+			u.found = append(u.found, prefix)
+		}
+	}
+}
+
+// end closes the last element opened, and says whether it was the
+// first.
+func (u *uses) end() bool {
+	last := len(u.open) - 1
+
+	for _, prefix := range u.open[last] {
+		u.declared[prefix]--
+	}
+
+	u.open = u.open[:last]
+
+	return last == 0
+}
+
+// own reads a device's own element as it was written, inside an element
+// that declares what it takes from the elements it is in.
+type own struct {
+	reading *xml.Decoder
+	scope   xml.StartElement
+	// depth is how many of the device's elements are open, and stage
+	// where the reading is: before the element that declares, in the
+	// device's own, after it, and past the end.
+	depth int
+	stage int
+}
+
+// Token is the next of them: the names as written, for the decoder that
+// reads them to give their namespaces.
+func (o *own) Token() (xml.Token, error) {
+	switch o.stage {
+	case 0:
+		o.stage++
+
+		return o.scope, nil
+	case 1:
+	case 2:
+		o.stage++
+
+		return o.scope.End(), nil
+	default:
+		return nil, io.EOF
+	}
+
+	token, err := o.reading.RawToken()
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+
+	switch token.(type) {
+	case xml.StartElement:
+		o.depth++
+	case xml.EndElement:
+		o.depth--
+
+		if o.depth == 0 {
+			o.stage++
+		}
+	}
+
+	return token, nil
 }
 
 // leave closes the last element opened, and says whether it was one of
 // the devices.
 func (p *path) leave() bool {
-	if len(p.open) == 0 {
+	if p.top == nil {
 		return false
 	}
 
-	last := p.open[len(p.open)-1]
-	p.open = p.open[:len(p.open)-1]
+	last := p.top
+	p.top = last.within
+	p.depth--
 
 	return last.device
 }

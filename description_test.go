@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -610,6 +611,286 @@ func TestRelativeToWhereItWasRead(t *testing.T) {
 	if err != nil || root.Services[0].Control != "http://192.0.2.1:8080/deep/control" {
 		t.Errorf("a control URL written as control, in a description read at /deep/ on port 8080: %v, %+v", err, root)
 	}
+}
+
+// TestManyDevicesUnderALongDeclaration: nor the product of the devices
+// and what is declared above them. A description of 242 KB, a namespace
+// of 128 KiB declared by its root and two thousand devices under it,
+// had Describe allocate 792 MiB: the declarations in force were written
+// out once a device. It is not run beside other tests: what the process
+// allocates is what is measured.
+//
+//nolint:paralleltest // it measures what the whole process allocates
+func TestManyDevicesUnderALongDeclaration(t *testing.T) {
+	const (
+		devices   = 2000
+		namespace = 128 << 10
+		// Some forty times the document: the decoder's own cost.
+		most = 32 << 20
+	)
+
+	var document strings.Builder
+
+	document.WriteString(`<root xmlns:a="` + strings.Repeat("u", namespace) + `"><device><UDN>uuid:0</UDN><deviceList>`)
+
+	for index := range devices {
+		document.WriteString("<device><UDN>uuid:" + strconv.Itoa(index+1) + "</UDN><a:own>mine</a:own></device>")
+	}
+
+	document.WriteString("</deviceList></device></root>")
+
+	var before, after runtime.MemStats
+
+	runtime.ReadMemStats(&before)
+
+	root, err := upnp.Describe(t.Context(), said(document.String()), "http://192.0.2.1/d.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runtime.ReadMemStats(&after)
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > most {
+		t.Errorf(
+			"a description of %d bytes: Describe allocated %d MiB, want under %d",
+			document.Len(),
+			allocated>>20,
+			most>>20,
+		)
+	}
+
+	// And what is declared above a device is still in force when it is
+	// decoded.
+	last := root.Devices[devices-1]
+
+	type own struct {
+		XMLName xml.Name
+		Text    string `xml:",chardata"`
+	}
+
+	var named struct {
+		Own own `xml:"own"`
+	}
+
+	if err = last.Decode(&named); err != nil || named.Own.Text != "mine" || len(named.Own.XMLName.Space) != namespace {
+		t.Errorf(
+			"the last device's own element: %q in a namespace of %d bytes, %v",
+			named.Own.Text,
+			len(named.Own.XMLName.Space),
+			err,
+		)
+	}
+
+	// Reading every device costs what the description does, too: the
+	// declaration above them is not written out, nor read, for each.
+	runtime.ReadMemStats(&before)
+
+	for index := range root.Devices {
+		if err = root.Devices[index].Decode(&named); err != nil || len(named.Own.XMLName.Space) != namespace {
+			t.Fatalf(
+				"device %d: its own element in a namespace of %d bytes, %v",
+				index,
+				len(named.Own.XMLName.Space),
+				err,
+			)
+		}
+	}
+
+	runtime.ReadMemStats(&after)
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > most {
+		t.Errorf("decoding its %d devices allocated %d MiB, want under %d", devices, allocated>>20, most>>20)
+	}
+}
+
+// TestDecodeTakesWhatItUsesFromAbove: a device's element takes from the
+// elements it is in the namespaces it uses and does not declare, and no
+// other: a prefix on an attribute alone, the namespace of names with no
+// prefix; one it declares again is its own for as long as the element
+// that declares it is open, and one declared nowhere stays the prefix it
+// is.
+func TestDecodeTakesWhatItUsesFromAbove(t *testing.T) {
+	t.Parallel()
+
+	root, err := upnp.Describe(t.Context(), said(
+		`<root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:m="urn:above" xmlns:a="urn:attribute" xmlns:unused="urn:unused">`+
+			`<device><UDN>uuid:1</UDN>`+
+			`<marked a:kind="k">on an attribute</marked>`+
+			`<inner xmlns:m="urn:within"><m:model>within</m:model></inner>`+
+			`<m:model>above</m:model>`+
+			`<q:stray>nowhere</q:stray>`+
+			`<bare xmlns=""><plain>none</plain></bare>`+
+			`</device></root>`,
+	), "http://192.0.2.1/d.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type (
+		marked struct {
+			Kind string `xml:"urn:attribute kind,attr"`
+		}
+		inner struct {
+			Model string `xml:"urn:within model"`
+		}
+		plain struct {
+			XMLName xml.Name
+			Text    string `xml:",chardata"`
+		}
+	)
+
+	var read struct {
+		UDN    string   `xml:"urn:schemas-upnp-org:device-1-0 UDN"`
+		Marked marked   `xml:"urn:schemas-upnp-org:device-1-0 marked"`
+		Inner  inner    `xml:"urn:schemas-upnp-org:device-1-0 inner"`
+		Above  string   `xml:"urn:above model"`
+		Stray  xml.Name `xml:"stray"`
+		Plain  plain    `xml:"bare>plain"`
+	}
+
+	if err = root.Decode(&read); err != nil {
+		t.Fatal(err)
+	}
+
+	if read.UDN != "uuid:1" || read.Marked.Kind != "k" || read.Inner.Model != "within" || read.Above != "above" ||
+		read.Stray != (xml.Name{Space: "q", Local: "stray"}) ||
+		read.Plain.Text != "none" || read.Plain.XMLName.Space != "" {
+		t.Errorf("Decode = %+v", read)
+	}
+}
+
+// TestDecodeGivesWhatWasWritten: a field tagged innerxml gets the
+// element as the device wrote it, on the device, on an element inside
+// it, and on both at once.
+func TestDecodeGivesWhatWasWritten(t *testing.T) {
+	t.Parallel()
+
+	const inside, outside = `text<!--c--><m:y/>`, `<UDN>uuid:1</UDN><m:x k="v">text<!--c--><m:y/></m:x>`
+
+	root, err := upnp.Describe(t.Context(), said(
+		`<root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:m="urn:m"><device>`+outside+`</device></root>`,
+	), "http://192.0.2.1/d.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type element struct {
+		Written string `xml:",innerxml"`
+	}
+
+	var both struct {
+		Written string  `xml:",innerxml"`
+		Inside  element `xml:"urn:m x"`
+	}
+
+	if err = root.Decode(&both); err != nil || both.Written != outside || both.Inside.Written != inside {
+		t.Errorf("Decode = %v, the device as written %q, the element in it %q", err, both.Written, both.Inside.Written)
+	}
+}
+
+// TestWhatIsWrittenOfADeviceUnderALongNamespace: a device that takes
+// from above a namespace longer than it is itself is read by its
+// names, and is not given as it was written: a value that asks for
+// that is refused, wherever in it the field is.
+func TestWhatIsWrittenOfADeviceUnderALongNamespace(t *testing.T) {
+	t.Parallel()
+
+	long := "urn:" + strings.Repeat("n", 4096)
+
+	root, err := upnp.Describe(t.Context(), said(
+		`<root xmlns:a="`+long+`"><device><UDN>uuid:1</UDN><a:own>mine</a:own></device></root>`,
+	), "http://192.0.2.1/d.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type (
+		named struct {
+			Own xml.Name `xml:"own"`
+		}
+		written struct {
+			Raw string `xml:",innerxml"`
+		}
+		holding struct {
+			Deep []*written `xml:"own"`
+		}
+		unread struct {
+			Own    xml.Name `xml:"own"`
+			Never  written  `xml:"-"`
+			hidden written
+		}
+	)
+
+	var read named
+
+	if err = root.Decode(&read); err != nil || read.Own.Space != long {
+		t.Errorf("by its names: %v, in a namespace of %d bytes", err, len(read.Own.Space))
+	}
+
+	if err = root.Decode(&written{}); !errors.Is(err, upnp.ErrAnswer) {
+		t.Errorf("as it was written: %v, want ErrAnswer", err)
+	}
+
+	if err = root.Decode(&holding{}); !errors.Is(err, upnp.ErrAnswer) {
+		t.Errorf("as it was written, in what the value holds: %v, want ErrAnswer", err)
+	}
+
+	if err = root.Decode(&hiding{}); !errors.Is(err, upnp.ErrAnswer) {
+		t.Errorf("as it was written, behind an unmarshaler of the value's own: %v, want ErrAnswer", err)
+	}
+
+	// A field that is never filled asks for nothing.
+	var kept unread
+
+	if err = root.Decode(&kept); err != nil || kept.Own.Space != long || kept.hidden.Raw != "" {
+		t.Errorf("with fields that are not read: %v, in a namespace of %d bytes", err, len(kept.Own.Space))
+	}
+}
+
+// TestAPanicOfTheCallersOwn: a value whose own unmarshaler panics has
+// its caller panic, as with encoding/xml: Decode does not take it for
+// something the device did.
+func TestAPanicOfTheCallersOwn(t *testing.T) {
+	t.Parallel()
+
+	root, err := upnp.Describe(t.Context(), said(
+		`<root xmlns="urn:schemas-upnp-org:device-1-0"><device><UDN>uuid:1</UDN></device></root>`,
+	), "http://192.0.2.1/d.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("a panic of the value's own unmarshaler did not reach the caller")
+		}
+	}()
+
+	err = root.Decode(&panicking{})
+	t.Errorf("Decode returned %v", err)
+}
+
+// panicking panics when it is read into.
+type panicking struct{}
+
+func (*panicking) UnmarshalXML(*xml.Decoder, xml.StartElement) error { panic("the caller's own") }
+
+// hiding asks for a device as it was written, and for an element in it,
+// behind an unmarshaler of its own: nothing of its type says so.
+type hiding struct{}
+
+type (
+	hidden struct {
+		Written string `xml:",innerxml"`
+	}
+	hiddenBoth struct {
+		Written string `xml:",innerxml"`
+		Inside  hidden `xml:"own"`
+	}
+)
+
+func (*hiding) UnmarshalXML(reading *xml.Decoder, start xml.StartElement) error {
+	return reading.DecodeElement(&hiddenBoth{}, &start)
 }
 
 // TestARedirect: a client that follows no redirect hands one back as a
