@@ -83,8 +83,9 @@ type Service struct {
 // or what its maker documents.
 //
 // Every URL in the description is made absolute: against the URLBase the
-// device gives when that is on location's host, and against location
-// otherwise. A service's and an icon's URL then has to be on location's
+// device gives when that is on location's host, and otherwise against
+// where the description was read, which is location, or where on its
+// host the device sent a client that follows redirects. A service's and an icon's URL then has to be on location's
 // host, whatever the port: a description that points anywhere else is
 // refused whole, with ErrAnswer, so that nothing a device writes sends a
 // request to another host. What a device answers with a redirect is the
@@ -97,7 +98,7 @@ func Describe(ctx context.Context, client Doer, location string) (*Device, error
 		return nil, err
 	}
 
-	document, err := get(ctx, client, home)
+	document, home, err := get(ctx, client, home)
 	if err != nil {
 		return nil, err
 	}

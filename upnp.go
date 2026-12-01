@@ -103,40 +103,47 @@ func strayed(asked *url.URL, response *http.Response) error {
 	)
 }
 
-// get reads one document from a device.
-func get(ctx context.Context, client Doer, where *url.URL) ([]byte, error) {
+// get reads one document from a device, and says where it was read: the
+// URL asked, or the one a client that follows redirects was sent to on
+// the device, which is what the document's own URLs are relative to
+// (RFC 3986 section 5.1.3).
+func get(ctx context.Context, client Doer, where *url.URL) ([]byte, *url.URL, error) {
 	if client == nil {
-		return nil, fmt.Errorf("%w: no client", ErrInvalid)
+		return nil, nil, fmt.Errorf("%w: no client", ErrInvalid)
 	}
 
 	target := where.String()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", target, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", target, err)
 	}
 
 	defer func() { _ = response.Body.Close() }()
 
 	if err = strayed(where, response); err != nil {
-		return nil, fmt.Errorf("reading %s: %w", target, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", target, err)
 	}
 
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("reading %s: %w", target, &StatusError{Status: response.StatusCode})
+		return nil, nil, fmt.Errorf("reading %s: %w", target, &StatusError{Status: response.StatusCode})
 	}
 
 	body, err := read(response)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", target, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", target, err)
 	}
 
-	return body, nil
+	if response.Request != nil && response.Request.URL != nil {
+		where = response.Request.URL
+	}
+
+	return body, where, nil
 }
 
 // absolute is a URL a device can be asked at: http or https, with a host.

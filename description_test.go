@@ -586,6 +586,32 @@ func TestManyDevices(t *testing.T) {
 	}
 }
 
+// TestRelativeToWhereItWasRead: through a client that follows
+// redirects, a description's relative URLs are relative to where the
+// device sent the client and the description was read, not to where it
+// was first asked (RFC 3986 section 5.1.3).
+func TestRelativeToWhereItWasRead(t *testing.T) {
+	t.Parallel()
+
+	followed := doer(func(request *http.Request) (*http.Response, error) {
+		landed := *request.URL
+		landed.Host, landed.Path = "192.0.2.1:8080", "/deep/description.xml"
+
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body: io.NopCloser(strings.NewReader(
+				strings.Replace(upnptest.Description, upnptest.SwitchControl, "control", 1),
+			)),
+			Request: &http.Request{URL: &landed},
+		}, nil
+	})
+
+	root, err := upnp.Describe(t.Context(), followed, "http://192.0.2.1/description.xml")
+	if err != nil || root.Services[0].Control != "http://192.0.2.1:8080/deep/control" {
+		t.Errorf("a control URL written as control, in a description read at /deep/ on port 8080: %v, %+v", err, root)
+	}
+}
+
 // TestARedirect: a client that follows no redirect hands one back as a
 // refusal; one that follows them goes where the device sends it, and
 // what it brings back from another host is not taken.
