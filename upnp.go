@@ -63,12 +63,38 @@ func read(response *http.Response) ([]byte, error) {
 	return normal(body)
 }
 
+// sameHost says whether two hosts of URLs are one: as written, but for
+// the case of the letters A to Z (RFC 3986 section 6.2.2.1). Folding
+// more takes two names for one, a final sigma for a sigma, the Kelvin
+// sign for a K; and the zone of an IPv6 address is an interface's name,
+// which has its case.
+func sameHost(one, other string) bool {
+	lower := func(host string) string {
+		address, zone, zoned := strings.Cut(host, "%")
+		address = strings.Map(func(char rune) rune {
+			if char >= 'A' && char <= 'Z' {
+				return char + 'a' - 'A'
+			}
+
+			return char
+		}, address)
+
+		if zoned {
+			return address + "%" + zone
+		}
+
+		return address
+	}
+
+	return lower(one) == lower(other)
+}
+
 // strayed says whether an answer came from another host than the one
 // that was asked: a client that follows redirects goes where a device
 // sends it, and what it brings back from there is not the device's.
 func strayed(asked *url.URL, response *http.Response) error {
 	if response.Request == nil || response.Request.URL == nil ||
-		strings.EqualFold(response.Request.URL.Hostname(), asked.Hostname()) {
+		sameHost(response.Request.URL.Hostname(), asked.Hostname()) {
 		return nil
 	}
 

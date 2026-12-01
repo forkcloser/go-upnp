@@ -3,6 +3,7 @@ package upnp_test
 import (
 	"encoding/xml"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -345,6 +346,63 @@ func TestWhereAURLMayPoint(t *testing.T) {
 		if root, err := upnp.Describe(t.Context(), fake.Client(), fake.Location()); !errors.Is(err, upnp.ErrAnswer) {
 			t.Errorf("with %s: %+v, %v; want ErrAnswer", name, root, err)
 		}
+	}
+}
+
+// TestAHostByItsOwnLetters: two hosts are one when they are written the
+// same but for the case of A to Z. Folded as text is, a final sigma is
+// a sigma and the Kelvin sign a K: two names, and a description at one
+// would send its control point to the other. The zone of an IPv6
+// address is an interface's name, case and all.
+func TestAHostByItsOwnLetters(t *testing.T) {
+	t.Parallel()
+
+	described := func(home, control string) error {
+		_, err := upnp.Describe(
+			t.Context(),
+			said(strings.Replace(upnptest.Description, upnptest.SwitchControl, control, 1)),
+			home,
+		)
+
+		return err
+	}
+
+	if err := described("http://Kitchen.Example/d.xml", "http://kitchen.EXAMPLE/control"); err != nil {
+		t.Errorf("a host in another case of A to Z: %v", err)
+	}
+
+	for name, hosts := range map[string][2]string{
+		"a final sigma for a sigma": {"οδός.example", "οδόσ.example"},
+		"the Kelvin sign for a K":   {"kitchen.example", "\u212Aitchen.example"},
+		"a long s for an s":         {"kitchens.example", "kitchen\u017F.example"},
+		"a zone in another case":    {"[fe80::1%25en0]", "[fe80::1%25EN0]"},
+	} {
+		if err := described(
+			"http://"+hosts[0]+"/d.xml",
+			"http://"+hosts[1]+"/control",
+		); !errors.Is(
+			err,
+			upnp.ErrAnswer,
+		) {
+			t.Errorf("a control URL at %s for a device at %s (%s): %v, want ErrAnswer", hosts[1], hosts[0], name, err)
+		}
+	}
+
+	// And a client that followed a redirect there brought back what is
+	// not the device's.
+	followed := doer(func(request *http.Request) (*http.Response, error) {
+		elsewhere := *request.URL
+		elsewhere.Host = "\u212Aitchen.example"
+
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(upnptest.Description)),
+			Request:    &http.Request{URL: &elsewhere},
+		}, nil
+	})
+
+	if _, err := upnp.Describe(t.Context(), followed, "http://kitchen.example/d.xml"); !errors.Is(err, upnp.ErrAnswer) {
+		t.Errorf("a description brought back from another host: %v, want ErrAnswer", err)
 	}
 }
 

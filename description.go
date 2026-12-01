@@ -365,8 +365,7 @@ type resolver struct {
 // on says whether a URL is on the device: the host the description was
 // read from, whatever the port.
 func (r resolver) on(target *url.URL) bool {
-	return (target.Scheme == "http" || target.Scheme == "https") &&
-		strings.EqualFold(target.Hostname(), r.home.Hostname())
+	return (target.Scheme == "http" || target.Scheme == "https") && sameHost(target.Hostname(), r.home.Hostname())
 }
 
 // anywhere is a URL of the description, absolute. One that is no URL is
