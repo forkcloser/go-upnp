@@ -101,7 +101,7 @@ func (s Service) Describe(ctx context.Context, client Doer) (*SCPD, error) {
 		return nil, fmt.Errorf("the description of %s: %w", s.Type, err)
 	}
 
-	document, err := get(ctx, client, where)
+	document, _, err := get(ctx, client, where)
 	if err != nil {
 		return nil, err
 	}
