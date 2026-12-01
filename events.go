@@ -158,7 +158,12 @@ func (s *Subscriber) ServeHTTP(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
+	// A count that is none is no count, and is told as 0: one past what
+	// a count may be parses as the largest there is.
 	seq, seqErr := strconv.ParseUint(strings.TrimSpace(request.Header.Get("Seq")), 10, 32)
+	if seqErr != nil {
+		seq = 0
+	}
 
 	writer.WriteHeader(held.deliver(arrived{sid: sid, seq: uint32(seq), counted: seqErr == nil, body: body}))
 }

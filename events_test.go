@@ -752,6 +752,18 @@ func TestWhatIsNoEvent(t *testing.T) {
 		t.Fatalf("an event with no count = %+v", event)
 	}
 
+	// A count that is none, past what one may be among them, is no count:
+	// told with 0, as one with none is.
+	for _, count := range []string{"4294967296", "99999999999999999999", "-1", "soon"} {
+		if got := fake.Send(count, body); !slices.Equal(got, []int{200}) {
+			t.Fatalf("an event counted %q was answered %v", count, got)
+		}
+
+		if event := next(t, events, done); event.Seq != 0 {
+			t.Fatalf("an event counted %q was told as %d, want 0", count, event.Seq)
+		}
+	}
+
 	// As devices write them: any case, a property with two variables, one
 	// with none, a document sent bare.
 	if got := fake.Send(
