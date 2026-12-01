@@ -762,6 +762,42 @@ func TestWhatIsKept(t *testing.T) {
 	nothing(t, calls)
 }
 
+// TestATargetWithSpaceAroundIt: the space or the tab around a target is
+// no part of it, as it is none of a header's value: the target is
+// searched for without it, and what devices say under it is found.
+func TestATargetWithSpaceAroundIt(t *testing.T) {
+	t.Parallel()
+
+	lan, _, browser := network(t, ssdp.Config{})
+	lan.Device(address("192.0.2.20"), light(1800)...)
+
+	for _, target := range []string{" " + ssdp.RootDevice + " ", "\t " + ssdp.RootDevice + "\t"} {
+		calls, done, cancel := browsing(t, browser, target)
+
+		if found := next(t, calls, done); found.change != ssdp.Found || found.of.Type != ssdp.RootDevice {
+			t.Errorf("browsing for %q: told %s of %+v, want the root device found", target, found.change, found.of)
+		}
+
+		cancel()
+
+		if err := ended(t, done); !errors.Is(err, context.Canceled) {
+			t.Errorf("browsing for %q ended %v", target, err)
+		}
+	}
+
+	for _, search := range lan.Searches() {
+		if !strings.Contains(search, "\r\nST: "+ssdp.RootDevice+"\r\n") {
+			t.Errorf("a search was sent as %q, want the target with nothing around it", search)
+		}
+	}
+
+	if err := browser.Browse(t.Context(), " \t ", func(ssdp.Change, ssdp.Advertisement) {}); !errors.Is(
+		err, ssdp.ErrInvalid,
+	) {
+		t.Errorf("browsing for space alone = %v, want ErrInvalid", err)
+	}
+}
+
 // TestHowABrowseEnds: with its context, with the Browser, and with the
 // network; and what cannot be asked for is not.
 func TestHowABrowseEnds(t *testing.T) {
