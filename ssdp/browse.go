@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // browse is one Browse: what it looks for, and what it has told its
@@ -42,10 +43,10 @@ type telling struct {
 // come one at a time, on the goroutine that called Browse, for as long
 // as ctx lasts.
 //
-// A type is found at the version asked for or a later one. The search
-// is sent on every link, and again when what was found is about to run
-// out, so that a device is not lost for its announcements not reaching
-// this host.
+// A type is found at the version asked for or a later one. Space
+// around the target is no part of it. The search is sent on every link,
+// and again when what was found is about to run out, so that a device
+// is not lost for its announcements not reaching this host.
 //
 // handle may take its time. A Browse keeps what its handler was told
 // and nothing of what happened since: a slow handler delays its own
@@ -59,6 +60,10 @@ type telling struct {
 // for. A host that was off its network for that long, waking or
 // roaming, may lose its Browser so: the program opens another.
 func (b *Browser) Browse(ctx context.Context, target string, handle func(Change, Advertisement)) error {
+	// A header's value is read without the space around it: that is
+	// the target devices are asked for, and what they say is under.
+	target = strings.Trim(target, " \t")
+
 	if target == "" || !sayable(target) {
 		return fmt.Errorf("%w: the search target %q", ErrInvalid, target)
 	}
