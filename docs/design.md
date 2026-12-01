@@ -143,10 +143,13 @@ maker: a library for one maker's devices is written on it.
   the subscription is lost, since the device may count an event it could not deliver.
 - **Renewal goes by what the device granted,** at half of it; a length that is no number
   of seconds, `infinite` among them, is taken as the half hour that was asked for. A
-  device that refuses a renewal has forgotten the subscription; one that cannot be
-  reached is asked again at half of what is left, and no sooner than a second later,
-  until what is left is too short to try in. Nothing is tried past that. A subscription
-  that ran out while the handler was at work is lost, not renewed late.
+  device that answers a renewal under another SID goes on under that one, as libupnp
+  takes it: its events are the subscription's, and those under the first no more; the
+  same SID in other letters is no other. A device that refuses a renewal has forgotten
+  the subscription; one that cannot be reached is asked again at half of what is left,
+  and no sooner than a second later, until what is left is too short to try in. Nothing
+  is tried past that. A subscription that ran out while the handler was at work is lost,
+  not renewed late.
 - **GENA's headers are written in capitals,** as the standard writes them.
 
 ### Finding devices

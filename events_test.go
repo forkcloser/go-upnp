@@ -396,6 +396,171 @@ func TestRenewal(t *testing.T) {
 	}
 }
 
+// TestARenewalAnsweredUnderAnotherSID: a device that answers a renewal
+// with another SID goes on under that one: what arrived under the
+// first while the renewal was on its way is still told, the events
+// under the other are the subscription's from then on, those under the
+// first are not, and the other is what is renewed and ended.
+func TestARenewalAnsweredUnderAnotherSID(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first   = "uuid:subscription-1"
+		renamed = "uuid:renamed"
+		body    = `<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0"><e:property><Status>1</Status></e:property></e:propertyset>`
+	)
+
+	fake := device(t)
+	fake.Grant("Second-1")
+
+	subscriber, callback := served(t)
+
+	var (
+		mu     sync.Mutex
+		target string
+		sent   []string
+	)
+
+	// The device, answering every renewal under the other SID and
+	// knowing the subscription by it from then on; an event comes under
+	// the first while the first renewal is on its way.
+	through := doer(func(request *http.Request) (*http.Response, error) {
+		//nolint:staticcheck // SA1008: the header is read under the name it goes on the wire with
+		sid := strings.Join(request.Header["SID"], "")
+
+		mu.Lock()
+
+		renewal := request.Method == "SUBSCRIBE" && sid != ""
+		early := renewal && !slices.Contains(sent, "SUBSCRIBE "+first)
+
+		if sid != "" {
+			sent = append(sent, request.Method+" "+sid)
+		} else {
+			//nolint:staticcheck // SA1008: the header is read under the name it goes on the wire with
+			target = strings.Trim(strings.Join(request.Header["CALLBACK"], ""), "<>")
+		}
+
+		where := target
+		mu.Unlock()
+
+		if early {
+			if code := notify(t, "NOTIFY", where, first, "1", body); code != http.StatusOK {
+				t.Errorf("an event under the first SID, ahead of the renewal's answer, was answered %d", code)
+			}
+		}
+
+		if sid == renamed {
+			request.Header["SID"] = []string{first}
+		}
+
+		response, err := fake.Client().Do(request)
+		if err == nil && renewal {
+			response.Header.Set("Sid", renamed)
+		}
+
+		return response, err
+	})
+
+	events, done, cancel := watchedThrough(t, subscriber, through, fake, callback)
+
+	next(t, events, done)
+
+	if event := next(t, events, done); event.Seq != 1 {
+		t.Fatalf("the event that came while the renewal was on its way = %+v", event)
+	}
+
+	mu.Lock()
+	where := target
+	mu.Unlock()
+
+	if code := notify(t, "NOTIFY", where, renamed, "2", body); code != http.StatusOK {
+		t.Fatalf("an event under the SID of the renewal's answer was answered %d", code)
+	}
+
+	if event := next(t, events, done); event.Seq != 2 {
+		t.Fatalf("the event under the SID of the renewal's answer = %+v", event)
+	}
+
+	if code := notify(t, "NOTIFY", where, first, "3", body); code != http.StatusPreconditionFailed {
+		t.Errorf("an event under the first SID, past the renewal, was answered %d, want 412", code)
+	}
+
+	// Renewed again, under the other SID.
+	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+		mu.Lock()
+		again := slices.Contains(sent, "SUBSCRIBE "+renamed)
+		mu.Unlock()
+
+		if again {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the subscription was not renewed under the other SID: %v", sent)
+		}
+	}
+
+	cancel()
+
+	if err := ended(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(sent) == 0 || sent[len(sent)-1] != "UNSUBSCRIBE "+renamed {
+		t.Errorf("the device was sent %v, want an UNSUBSCRIBE of %s last", sent, renamed)
+	}
+}
+
+// TestARenewalAnsweredInOtherLetters: a renewal's answer that writes
+// the subscription's SID in another case names no other subscription:
+// the Watch goes on under the SID it has, which is the one the device's
+// events come under.
+func TestARenewalAnsweredInOtherLetters(t *testing.T) {
+	t.Parallel()
+
+	fake := device(t)
+	fake.Grant("Second-1")
+
+	subscriber, callback := served(t)
+	renewed := make(chan struct{}, 64)
+
+	through := doer(func(request *http.Request) (*http.Response, error) {
+		response, err := fake.Client().Do(request)
+
+		//nolint:staticcheck // SA1008: the header is read under the name it goes on the wire with
+		sid := strings.Join(request.Header["SID"], "")
+		if err == nil && request.Method == "SUBSCRIBE" && sid != "" {
+			response.Header.Set("Sid", strings.ToUpper(sid))
+
+			renewed <- struct{}{}
+		}
+
+		return response, err
+	})
+
+	events, done, _ := watchedThrough(t, subscriber, through, fake, callback)
+
+	next(t, events, done)
+
+	// The second renewal is asked once the first one's answer is taken.
+	for range 2 {
+		select {
+		case <-renewed:
+		case <-time.After(wait):
+			t.Fatalf("the subscription was not renewed twice: %+v", fake.Subscribed())
+		}
+	}
+
+	fake.Notify(status("Status", "1"))
+
+	if event := next(t, events, done); event.Seq != 1 {
+		t.Fatalf("an event after a renewal answered in other letters = %+v", event)
+	}
+}
+
 // errGone is a device that cannot be reached.
 var errGone = errors.New("no route to the device")
 
