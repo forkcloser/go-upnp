@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Argument is one argument of an action, or one value of its answer.
@@ -103,6 +104,25 @@ func (s Service) Call(ctx context.Context, client Doer, action string, in ...Arg
 	return answer, nil
 }
 
+// writable says whether a text can be written in XML as it is: UTF-8, of
+// the characters XML 1.0 has (its section 2.2), which leaves out the
+// control characters but tab, line feed and carriage return.
+func writable(text string) bool {
+	if !utf8.ValidString(text) {
+		return false
+	}
+
+	for _, char := range text {
+		switch {
+		case char == '\t', char == '\n', char == '\r':
+		case char < ' ', char == '\uFFFE', char == '\uFFFF':
+			return false
+		}
+	}
+
+	return true
+}
+
 // request is the call of an action as HTTP.
 func (s Service) request(ctx context.Context, action string, arguments []Argument) (*http.Request, error) {
 	where, err := absolute(s.Control)
@@ -111,8 +131,10 @@ func (s Service) request(ctx context.Context, action string, arguments []Argumen
 	}
 
 	// The type is written into an attribute and a header, both quoted,
-	// and neither takes a control character.
-	if s.Type == "" || strings.ContainsAny(s.Type, "\"<>&") || strings.ContainsFunc(s.Type, unicode.IsControl) {
+	// and neither takes a control character, nor the attribute what is
+	// not text.
+	if s.Type == "" || strings.ContainsAny(s.Type, "\"<>&") || strings.ContainsFunc(s.Type, unicode.IsControl) ||
+		!writable(s.Type) {
 		return nil, fmt.Errorf("%w: the service type %q", ErrInvalid, s.Type)
 	}
 
@@ -132,12 +154,14 @@ func (s Service) request(ctx context.Context, action string, arguments []Argumen
 			return nil, fmt.Errorf("%w: an argument named %q", ErrInvalid, argument.Name)
 		}
 
-		body.WriteString("<" + argument.Name + ">")
-
-		if err = xml.EscapeText(&body, []byte(argument.Value)); err != nil {
-			return nil, fmt.Errorf("%w: the value of %s: %w", ErrInvalid, argument.Name, err)
+		// What XML has no way to write would be written as another
+		// character, and the device told a value no one gave.
+		if !writable(argument.Value) {
+			return nil, fmt.Errorf("%w: the value of %s holds what XML cannot carry", ErrInvalid, argument.Name)
 		}
 
+		body.WriteString("<" + argument.Name + ">")
+		_ = xml.EscapeText(&body, []byte(argument.Value))
 		body.WriteString("</" + argument.Name + ">")
 	}
 
