@@ -1627,6 +1627,32 @@ func searched(lan *ssdptest.LAN, target string) int {
 	return sent
 }
 
+// TestAskedAfterUnderWhatFindsIt: what is about to run out is asked
+// after under the targets that find it, and under no other that is
+// browsed for: a search for that one would not have it said again.
+func TestAskedAfterUnderWhatFindsIt(t *testing.T) {
+	t.Parallel()
+
+	const other = "urn:schemas-upnp-org:service:Other:1"
+
+	lan, _, browser := network(t, ssdp.Config{})
+	lan.Device(address("192.0.2.20"), light(2)[0])
+
+	roots, rootsDone, _ := browsing(t, browser, ssdp.RootDevice)
+	others, _, _ := browsing(t, browser, other)
+
+	next(t, roots, rootsDone)
+
+	// Past the time the root device is asked after, twice over.
+	time.Sleep(3500 * time.Millisecond)
+
+	if found, none := searched(lan, ssdp.RootDevice), searched(lan, other); found <= 3 || none != 3 {
+		t.Errorf("%d searches for what finds it, want more than three; %d for what does not, want three", found, none)
+	}
+
+	nothing(t, others)
+}
+
 // TestABrowseThatEnded: what it browsed for is asked after no more on
 // its account.
 func TestABrowseThatEnded(t *testing.T) {

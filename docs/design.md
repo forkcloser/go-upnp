@@ -174,10 +174,10 @@ maker: a library for one maker's devices is written on it.
 - **A later version serves for an earlier one,** here as in a description.
 - **An advertisement holds for as long as it says,** a second at least and a day at most,
   and half an hour when it says nothing that can be read. At three quarters of that time
-  what is being browsed for is searched for again, so that a device whose announcements
-  do not reach this host is not lost for that; one that answers no more is lost when its
-  time is up. An `ssdp:update`, which carries no length by the standard, holds for the
-  half hour.
+  it is searched for again, under each target being browsed for that finds it and no
+  other, so that a device whose announcements do not reach this host is not lost for
+  that; one that answers no more is lost when its time is up. An `ssdp:update`, which
+  carries no length by the standard, holds for the half hour.
 - **A search is sent three times,** over a little more than a second, since a datagram
   may be lost, and the same search no more than once a second.
 - **What is kept is bounded:** four thousand and ninety-six advertisements, eight places
