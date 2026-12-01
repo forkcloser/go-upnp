@@ -44,9 +44,9 @@ type Doer interface {
 	Do(request *http.Request) (*http.Response, error)
 }
 
-// maxDocument is the most that is read of anything a device sends: a
-// description, an answer, an event. The largest known, a media server's
-// answer to a browse, is some hundreds of kilobytes.
+// maxDocument is the most that is read of a description or an answer;
+// an event has a bound of its own, maxEvent. The largest known, a media
+// server's answer to a browse, is some hundreds of kilobytes.
 const maxDocument = 4 << 20
 
 // read is the body of an answer, whole, up to maxDocument.

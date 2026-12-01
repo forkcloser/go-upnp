@@ -36,7 +36,7 @@ const (
 type Environment struct {
 	// Args is what it was called with, the program's name aside.
 	Args []string
-	// Out is where what is found is said, as JSON, one object on a line;
+	// Out is where what is found is said, as JSON, one value on a line;
 	// Err where what goes wrong is.
 	Out io.Writer
 	Err io.Writer
@@ -73,7 +73,7 @@ const Usage = `upnp looks at the UPnP devices of the local network.
                              address on the device's network, which browse
                              gives as "local". The command listens there.
 
-Everything is said as JSON, one object on a line.
+Everything is said as JSON, one value on a line.
 `
 
 // errUsage is a command that was not asked properly.

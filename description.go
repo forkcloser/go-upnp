@@ -84,13 +84,16 @@ type Service struct {
 // every device embedded in it. location is what the device advertises,
 // or what its maker documents.
 //
-// Every URL in the description is made absolute: against the URLBase the
-// device gives when that is on location's host, and otherwise against
-// where the description was read, which is location, or where on its
-// host the device sent a client that follows redirects. A service's and an icon's URL then has to be on location's
-// host, whatever the port: a description that points anywhere else is
-// refused whole, with ErrAnswer, so that nothing a device writes sends a
-// request to another host. What a device answers with a redirect is the
+// The URLs of a device's services, icons and presentation are made
+// absolute: against the URLBase the device gives when that is on
+// location's host, and otherwise against where the description was
+// read, which is location, or where on its host the device sent a
+// client that follows redirects. ManufacturerURL and ModelURL, the
+// maker's own web sites, are handed on as written. A service's and an
+// icon's URL then has to be on location's host, whatever the port: a
+// description that points anywhere else is refused whole, with
+// ErrAnswer, so that nothing a device writes sends a request to
+// another host. What a device answers with a redirect is the
 // client's to refuse: the package's comment says which client to pass.
 // A description may have sixteen levels of devices, the root device
 // being the first.
