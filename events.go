@@ -389,10 +389,18 @@ func (w *watch) extend(ctx context.Context) error {
 	request.Header["SID"] = []string{w.sid}
 	request.Header["TIMEOUT"] = []string{timeout(lease)}
 
-	_, err = w.ask(request)
+	sid, err := w.ask(request)
 
 	switch {
 	case err == nil:
+		// A device that answers under another SID goes on under that
+		// one: its events are no longer said under the first. The same
+		// SID in other letters is no other.
+		if sid != "" && !strings.EqualFold(sid, w.sid) {
+			w.sid = sid
+			w.held.renamed(sid)
+		}
+
 		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("watching events: %w", context.Cause(ctx))
@@ -508,6 +516,15 @@ func (h *subscription) granted(sid string) {
 	}
 
 	h.pending = kept
+}
+
+// renamed records the identifier a renewal was answered under. What
+// arrived under the one before it is the subscription's still.
+func (h *subscription) renamed(sid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.sid = sid
 }
 
 // deliver keeps what arrived for the Watch, and returns the status to
