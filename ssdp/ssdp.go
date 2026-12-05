@@ -10,7 +10,8 @@
 //
 // What is heard is trusted with little: an advertisement is taken only
 // when its description is at the address it came from, it holds for as
-// long as it says and no longer, and what is kept is bounded.
+// long as it says, between a second and a day, and no longer, and what
+// is kept is bounded.
 package ssdp
 
 import (
@@ -38,8 +39,9 @@ const (
 
 // The errors, to test with errors.Is.
 var (
-	// ErrInvalid: a search target that is none: empty, or what a message
-	// cannot hold.
+	// ErrInvalid: what a message cannot say: a search target that is
+	// empty, and a target or a user agent that is more than one line or
+	// too long.
 	ErrInvalid = errors.New("not valid in SSDP")
 	// ErrClosed: the Browser is closed.
 	ErrClosed = errors.New("closed")
@@ -49,7 +51,8 @@ var (
 // on every interface of the host.
 type Config struct {
 	// Interfaces says which interfaces to be on, of those the network
-	// has. Nil is all of them.
+	// has. Nil is all of them. It is called as links come, after Open
+	// has returned too, and not on the caller's goroutine.
 	Interfaces func(Interface) bool
 	// UserAgent is sent with every search when it is not empty: the
 	// standard's form is "system/version UPnP/2.0 product/version".
@@ -91,8 +94,9 @@ func (c Change) String() string {
 type Advertisement struct {
 	// USN is the advertisement's name, which tells it from every other.
 	USN string
-	// UDN is the device it is of: "uuid:" and a UUID, the same wherever
-	// the device is.
+	// UDN is the device it is of, the USN up to its "::": by the
+	// standard "uuid:" and a UUID, the same wherever the device is. A
+	// device that names itself otherwise is told as it names itself.
 	UDN string
 	// Type is what it advertises: RootDevice, the UDN, or a device or
 	// service type.
@@ -109,8 +113,9 @@ type Advertisement struct {
 }
 
 // Boot is the device's count of its starts, BOOTID.UPNP.ORG, when it
-// gives one. A change says the device started again, and that every
-// subscription to its events is gone.
+// gives one. A change says the device may have started again, and that
+// a subscription to its events may be gone: it joined the network anew,
+// or the interfaces it is on changed.
 func (a Advertisement) Boot() (uint32, bool) { return booted(a.Header) }
 
 // Location is one place an advertisement was heard to be.

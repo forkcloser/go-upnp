@@ -60,9 +60,12 @@ maker: a library for one maker's devices is written on it.
 8. **A maker's elements are the maker's library's.** `Device.Decode` reads the device's
    own element into any value, so that what the standard does not name is read by who
    knows it.
-9. **Nothing is kept, nothing runs.** No package-level state, no goroutine, no file, no
+9. **Nothing is kept, nothing runs past a call.** No package-level state, no file, no
    environment, no log. A `Watch` runs on the goroutine that called it, and a
-   `Subscriber` holds a subscription for as long as its `Watch` lasts.
+   `Subscriber` holds a subscription for as long as its `Watch` lasts; the one goroutine
+   `upnp` starts sees a subscription through when its context ends while it is asked
+   for, and is let go, not waited for, when that asking ends. An `ssdp.Browser` listens
+   on goroutines of its own from `Open` to `Close`, and on nothing after.
 10. **Watching is one call, and a loss is said.** `Watch` subscribes, tells how things
     stand and then every change, in order, renews ahead of the subscription's end, and
     unsubscribes when it returns. When the subscription can be trusted no more it
@@ -185,6 +188,11 @@ maker: a library for one maker's devices is written on it.
   carries no length by the standard, holds for the half hour.
 - **A search is sent three times,** over a little more than a second, since a datagram
   may be lost, and the same search no more than once a second.
+- **A search says what it is asked to and no more:** the target, and a user agent when
+  one is given. The control point's friendly name, `CPFN.UPNP.ORG`, which the standard
+  requires of a search since 2.0, is not sent and has no field: no device is known to
+  ask for it, and libupnp sends neither it nor a user agent. A search leaves with the
+  system's TTL, which is 1, where the standard recommends 2: it does not cross a router.
 - **What is kept is bounded:** four thousand and ninety-six advertisements, eight places
   each, a name of five hundred and twelve bytes. Past that what is new is not taken. Of
   an advertisement the Browser keeps the headers of the last message, as they were heard

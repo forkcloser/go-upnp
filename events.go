@@ -105,8 +105,9 @@ type arrived struct {
 }
 
 // ServeHTTP takes an event a device delivers, a NOTIFY, to the path of a
-// subscription that is being watched. Anything else is answered as GENA
-// has it: 412 for a subscription that is not held.
+// subscription that is being watched. Anything else is refused: another
+// method with 405, and an event of a subscription that is not held with
+// 412, as GENA has it.
 func (s *Subscriber) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method != "NOTIFY" {
 		writer.Header().Set("Allow", "NOTIFY")
@@ -492,7 +493,8 @@ func granted(header string) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// maxLease bounds what a device may grant, in seconds: a week.
+// maxLease is the longest grant that is believed, in seconds: a week. A
+// longer one is taken as the length that was asked for.
 const maxLease = 7 * 24 * 60 * 60
 
 // takes says whether an event under that identifier is this

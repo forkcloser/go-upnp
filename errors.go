@@ -12,8 +12,8 @@ var (
 	// name XML cannot carry, no client. Nothing was sent.
 	ErrInvalid = errors.New("not valid in UPnP")
 	// ErrAnswer: the device answered what UPnP does not allow: no XML, no
-	// SOAP body, a description without a UDN, a URL that leaves the
-	// device, more than a document may hold.
+	// SOAP body, a description whose root device has no UDN, a URL that
+	// leaves the device, more than a document may hold.
 	ErrAnswer = errors.New("the device's answer is not UPnP")
 	// ErrRefused: the device said no. errors.As gives a *StatusError, or
 	// a *FaultError when it said why.
@@ -25,8 +25,9 @@ var (
 	ErrLost = errors.New("the subscription is lost")
 )
 
-// StatusError is an HTTP status that is no success, from a device that
-// said no more than that.
+// StatusError is the HTTP status of a device that did not do what was
+// asked and said no more than that: one that is no success for a call,
+// and any but 200 for a description or a subscription.
 type StatusError struct {
 	// Status is the status: 404, 412, 503.
 	Status int

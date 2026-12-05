@@ -49,7 +49,16 @@ program's own, at an address the program gives:
 ```go
 subscriber := upnp.NewSubscriber()
 
-go http.Serve(listener, subscriber)
+// The timeouts are the program's to set: a server with none holds a
+// connection that sends nothing for ever.
+server := &http.Server{
+	Handler:           subscriber,
+	ReadHeaderTimeout: 10 * time.Second,
+	ReadTimeout:       30 * time.Second,
+	IdleTimeout:       time.Minute,
+}
+
+go server.Serve(listener)
 
 err := subscriber.Watch(ctx, client, power, "http://192.0.2.5:49200/", func(event upnp.Event) {
 	// First how things stand, then every change, in order.
@@ -77,7 +86,7 @@ err = browser.Browse(ctx, ssdp.RootDevice, func(change ssdp.Change, found ssdp.A
 
 ## The command
 
-`upnp` asks the library by hand, and says what it finds as JSON, one object on a line.
+`upnp` asks the library by hand, and says what it finds as JSON, one value on a line.
 From this repository, `just upnp` builds it and runs it:
 
 ```bash
