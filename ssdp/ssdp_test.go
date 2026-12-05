@@ -584,9 +584,12 @@ func TestHowLongAnAdvertisementHolds(t *testing.T) {
 			"\r\nLOCATION: http://192.0.2.20/d.xml\r\n" + control + "\r\n"
 	}
 
-	// A second at least, whatever it says: these two run out together.
+	// A second at least, whatever it says: these three run out together,
+	// the last of them saying it on the second of two lines, which are
+	// read as one.
 	device.Say(alive("uuid:zero", "CACHE-CONTROL: max-age=0\r\n"))
 	device.Say(alive("uuid:one", "Cache-Control: no-cache, MAX-AGE = 1 \r\n"))
+	device.Say(alive("uuid:two", "CACHE-CONTROL: no-cache\r\nCache-Control: max-age=1\r\n"))
 	// And these hold.
 	device.Say(alive("uuid:none", ""))
 	device.Say(alive("uuid:odd", "CACHE-CONTROL: max-age=soon\r\n"))
@@ -600,7 +603,7 @@ func TestHowLongAnAdvertisementHolds(t *testing.T) {
 	device.Say(alive("uuid:huge", "CACHE-CONTROL: max-age=9223372037\r\n"))
 	device.Say(alive("uuid:huger", "CACHE-CONTROL: max-age=9223372036854775807\r\n"))
 
-	for range 10 {
+	for range 11 {
 		next(t, calls, done)
 	}
 
@@ -608,7 +611,7 @@ func TestHowLongAnAdvertisementHolds(t *testing.T) {
 
 	var lost []string
 
-	for range 2 {
+	for range 3 {
 		call := next(t, calls, done)
 		if call.change != ssdp.Lost {
 			t.Fatalf("told %s of %s", call.change, call.of.USN)
@@ -621,7 +624,7 @@ func TestHowLongAnAdvertisementHolds(t *testing.T) {
 
 	if took := time.Since(
 		began,
-	); !slices.Equal(lost, []string{"uuid:one", "uuid:zero"}) || took < quiet ||
+	); !slices.Equal(lost, []string{"uuid:one", "uuid:two", "uuid:zero"}) || took < quiet ||
 		took > 3*time.Second {
 		t.Fatalf("lost %v after %s", lost, took)
 	}
