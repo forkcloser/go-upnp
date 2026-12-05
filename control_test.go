@@ -407,6 +407,7 @@ func TestWhatIsNotSent(t *testing.T) {
 	fake := device(t)
 	good := power(fake)
 	argument := func(name string) []upnp.Argument { return []upnp.Argument{{Name: name, Value: "1"}} }
+	value := func(text string) []upnp.Argument { return []upnp.Argument{{Name: "newTargetValue", Value: text}} }
 
 	for name, call := range map[string]struct {
 		service upnp.Service
@@ -429,6 +430,13 @@ func TestWhatIsNotSent(t *testing.T) {
 		"a type with a zero":          {upnp.Service{Type: "x\x00y", Control: good.Control}, "GetStatus", nil},
 		"a type with a control":       {upnp.Service{Type: "x\x01y", Control: good.Control}, "GetStatus", nil},
 		"a type with a delete":        {upnp.Service{Type: "x\x7fy", Control: good.Control}, "GetStatus", nil},
+		"a type that is not UTF-8":    {upnp.Service{Type: "urn:x:service:\xff:1", Control: good.Control}, "GetStatus", nil},
+		"a value with a zero":         {good, "SetTarget", value("a\x00b")},
+		"a value with a control":      {good, "SetTarget", value("a\x01b")},
+		"a value with an escape":      {good, "SetTarget", value("a\x1bb")},
+		"a value that is not UTF-8":   {good, "SetTarget", value("a\xffb")},
+		"a value cut in a character":  {good, "SetTarget", value("caf\xc3")},
+		"a value with a noncharacter": {good, "SetTarget", value("a\uffffb")},
 		"no type":                     {upnp.Service{Control: good.Control}, "GetStatus", nil},
 		"no control URL":              {upnp.Service{Type: upnptest.SwitchType}, "GetStatus", nil},
 		"a control URL that is none":  {upnp.Service{Type: upnptest.SwitchType, Control: "/control"}, "GetStatus", nil},
@@ -535,5 +543,28 @@ func TestARefusalThatCannotBeRead(t *testing.T) {
 	if _, err := power(fake).Call(t.Context(), cut, "GetStatus"); !errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.As(err, &refused) {
 		t.Errorf("a 500 whose body is cut short: %v, want the client's own error", err)
+	}
+}
+
+// TestValuesXMLCarries: a value is sent as it is given whenever XML has a
+// way to write it: tab, line feed and carriage return among the control
+// characters, the replacement character itself, and a character past
+// the first plane.
+func TestValuesXMLCarries(t *testing.T) {
+	t.Parallel()
+
+	fake := device(t)
+	fake.Answer("SetTarget", func(upnp.Arguments) (upnp.Arguments, error) { return nil, nil })
+
+	sent := "a\tb\nc\rd \ufffd \U0001f600 <&\">"
+
+	if _, err := power(
+		fake,
+	).Call(t.Context(), fake.Client(), "SetTarget", upnp.Argument{Name: "newTargetValue", Value: sent}); err != nil {
+		t.Fatal(err)
+	}
+
+	if calls := fake.Calls(); len(calls) != 1 || len(calls[0].In) != 1 || calls[0].In[0].Value != sent {
+		t.Errorf("sent %q, the device read %+v", sent, calls)
 	}
 }
