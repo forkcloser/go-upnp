@@ -91,6 +91,9 @@ func browsing(t *testing.T, browser *ssdp.Browser, target string) (chan told, ch
 	return calls, done, cancel
 }
 
+// next is what a Browse told next. One that has ended told all it had
+// to before it did, so what it told is read ahead of its end, whichever
+// of the two is seen first: the end is then left for who waits for it.
 func next(t *testing.T, calls chan told, done chan error) told {
 	t.Helper()
 
@@ -98,6 +101,14 @@ func next(t *testing.T, calls chan told, done chan error) told {
 	case call := <-calls:
 		return call
 	case err := <-done:
+		select {
+		case call := <-calls:
+			done <- err
+
+			return call
+		default:
+		}
+
 		t.Fatalf("the Browse ended: %v", err)
 	case <-time.After(wait):
 		t.Fatal("nothing was told")
