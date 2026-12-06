@@ -128,6 +128,48 @@ func TestServiceDescription(t *testing.T) {
 	}
 }
 
+// TestEveryServiceIsDescribed: the test device serves the description of
+// every service its own description names, and a service with no events
+// describes no evented variable. Its dimmer's was named and answered 404.
+func TestEveryServiceIsDescribed(t *testing.T) {
+	t.Parallel()
+
+	fake := device(t)
+
+	root, err := upnp.Describe(t.Context(), fake.Client(), fake.Location())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var seen []string
+
+	for one := range root.All() {
+		for _, service := range one.Services {
+			seen = append(seen, service.Type)
+
+			described, err := service.Describe(t.Context(), fake.Client())
+			if err != nil {
+				t.Errorf("the description of %s: %v", service.Type, err)
+
+				continue
+			}
+
+			if len(described.Actions) == 0 || len(described.Variables) == 0 {
+				t.Errorf("the description of %s = %+v", service.Type, described)
+			}
+
+			evented := slices.ContainsFunc(described.Variables, func(one upnp.Variable) bool { return one.Evented })
+			if evented != (service.Events != "") {
+				t.Errorf("%s has an evented variable: %t, and events at %q", service.Type, evented, service.Events)
+			}
+		}
+	}
+
+	if !slices.Equal(seen, []string{upnptest.SwitchType, upnptest.DimmingType}) {
+		t.Errorf("the services described = %v", seen)
+	}
+}
+
 // TestCall: an action goes out under the service's type with its
 // arguments in the order given and their text escaped, and what the
 // device answers comes back in the device's order.

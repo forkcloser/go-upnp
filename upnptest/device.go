@@ -130,6 +130,31 @@ const SwitchDescription = `<?xml version="1.0"?>
   </serviceStateTable>
 </scpd>`
 
+// DimmingDescription is the description of the dimmer a new Device
+// serves. None of its variables is evented: the dimmer has no events.
+const DimmingDescription = `<?xml version="1.0"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+  <specVersion><major>1</major><minor>1</minor></specVersion>
+  <actionList>
+    <action>
+      <name>SetLoadLevelTarget</name>
+      <argumentList>
+        <argument><name>newLoadlevelTarget</name><direction>in</direction><relatedStateVariable>LoadLevelTarget</relatedStateVariable></argument>
+      </argumentList>
+    </action>
+    <action>
+      <name>GetLoadLevelTarget</name>
+      <argumentList>
+        <argument><name>retLoadlevelTarget</name><direction>out</direction><relatedStateVariable>LoadLevelTarget</relatedStateVariable></argument>
+      </argumentList>
+    </action>
+  </actionList>
+  <serviceStateTable>
+    <stateVariable sendEvents="no"><name>LoadLevelTarget</name><dataType>ui1</dataType>
+      <allowedValueRange><minimum>0</minimum><maximum>100</maximum></allowedValueRange></stateVariable>
+  </serviceStateTable>
+</scpd>`
+
 // Call is one action a Device was asked for.
 type Call struct {
 	// Path is the URL's path it was posted to.
@@ -145,9 +170,10 @@ type Call struct {
 	ContentType string
 }
 
-// Device is a UPnP device on the loopback. A new one serves Description
-// and SwitchDescription, answers every action with UPnP's error 401, and
-// takes subscriptions at any path, until a test says otherwise.
+// Device is a UPnP device on the loopback. A new one serves Description,
+// SwitchDescription and DimmingDescription, answers every action with
+// UPnP's error 401, and takes subscriptions at any path, until a test
+// says otherwise.
 type Device struct {
 	server *httptest.Server
 	client *http.Client
@@ -180,13 +206,15 @@ type served struct {
 }
 
 // itself is what the Device answers at a path of its own that no test
-// took: its description, and its switch's.
+// took: its description, and those of its services.
 func itself(path string) (served, bool) {
 	switch path {
 	case DescriptionPath:
 		return served{status: http.StatusOK, body: Description}, true
 	case SwitchSCPD:
 		return served{status: http.StatusOK, body: SwitchDescription}, true
+	case DimmingSCPD:
+		return served{status: http.StatusOK, body: DimmingDescription}, true
 	default:
 		return served{}, false
 	}
