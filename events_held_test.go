@@ -2,6 +2,7 @@ package upnp_test
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"slices"
 	"strconv"
@@ -78,4 +79,12 @@ func TestWhatAWatchLeftBehindHolds(t *testing.T) {
 
 	close(release)
 	runtime.KeepAlive(body)
+
+	// The Watch tells what waited once released: left to it, it would
+	// still allocate under whatever measures the process next.
+	cancel()
+
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("the Watch ended with %v", err)
+	}
 }
