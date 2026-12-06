@@ -337,14 +337,25 @@ func (w *watch) subscribe(ctx context.Context, callback string) error {
 	asking, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 
-	stop := context.AfterFunc(ctx, func() {
+	parted := sync.OnceFunc(func() {
 		select {
 		case <-asking.Done():
 		case <-time.After(parting):
 			cancel()
 		}
 	})
-	defer stop()
+	stop := context.AfterFunc(ctx, parted)
+
+	// A stop that comes too late leaves a goroutine to run parted. Run
+	// here once more, it returns when that one is through with it, or
+	// takes its place: a channel the goroutine closed would be closed
+	// while it was still in this code.
+	defer func() {
+		if !stop() {
+			cancel()
+			parted()
+		}
+	}()
 
 	request, err := http.NewRequestWithContext(asking, "SUBSCRIBE", w.events, http.NoBody)
 	if err != nil {
