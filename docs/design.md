@@ -186,6 +186,12 @@ maker: a library for one maker's devices is written on it.
   other, so that a device whose announcements do not reach this host is not lost for
   that; one that answers no more is lost when its time is up. An `ssdp:update`, which
   carries no length by the standard, holds for the half hour.
+- **A boot a device announced is no change.** An `ssdp:update` says the count the device
+  goes on under, and the standard has it replace the one recorded: the device heard next
+  under it has not started again, and is not told as changed. That holds where the
+  update was heard and nowhere else: a device heard under the new count on a link its
+  update did not reach is told as changed, as is one under a count it did not announce,
+  and once, on however many links it is heard so.
 - **A search is sent three times,** over a little more than a second, since a datagram
   may be lost, and the same search no more than once a second.
 - **A search says what it is asked to and no more:** the target, and a user agent when

@@ -68,8 +68,8 @@ type Change uint8
 const (
 	// Found: the advertisement is there, and was not.
 	Found Change = iota + 1
-	// Changed: where it is, or the device's boot, is no longer what it
-	// was.
+	// Changed: it is no longer where it was, or its device is under a
+	// boot it did not announce.
 	Changed
 	// Lost: the device said goodbye, the advertisement ran out without
 	// being said again, or the link it was heard on is gone.
@@ -113,10 +113,15 @@ type Advertisement struct {
 }
 
 // Boot is the device's count of its starts, BOOTID.UPNP.ORG, when it
-// gives one. A change says the device may have started again, and that
-// a subscription to its events may be gone: it joined the network anew,
-// or the interfaces it is on changed.
-func (a Advertisement) Boot() (uint32, bool) { return booted(a.Header) }
+// gives one: the count it goes on under, which in an ssdp:update is the
+// one it announces. A count the device did not announce says it may
+// have started again, and that a subscription to its events may be
+// gone; that one is told as Changed, and one it announced is not.
+func (a Advertisement) Boot() (uint32, bool) {
+	_, then, counted := counts(a.Header)
+
+	return then, counted
+}
 
 // Location is one place an advertisement was heard to be.
 type Location struct {
@@ -170,6 +175,7 @@ type Browser struct {
 	// search has left on it.
 	links   map[Link]*silence
 	kept    map[string]*kept
+	eras    uint64
 	browses map[*browse]struct{}
 	// due is the searches to send, and asked when each target was last
 	// asked for.
@@ -200,7 +206,57 @@ type kept struct {
 	head    string
 	boot    uint32
 	counted bool
-	places  map[place]*heard
+	// era is another one each time the device may have started again:
+	// no two advertisements of a Browser have the same. born and numbered
+	// are the count it began under, which is the start that was told.
+	era      uint64
+	born     uint32
+	numbered bool
+	places   map[place]*heard
+}
+
+// follows says which era a message heard at a place is of, and false
+// when it is of none: its device may have started again.
+//
+// It is of the era the place was last heard in when it is under the
+// count recorded there, or is an update that announces another: the
+// standard has a control point take the device for never gone where an
+// update reached it, and nowhere else. A device that started again is
+// heard so at each of its places: the first begins an era, and each of
+// the others joins it when it hears the count that era began under. Not
+// the count the device has come to since, by updates that did not reach
+// that place: there, it is another device than the one last heard.
+func (k *kept) follows(last *heard, said message) (uint64, bool) {
+	// Where it was not heard before, it is held to how it was last
+	// heard anywhere.
+	if last == nil {
+		last = &heard{boot: k.boot, counted: k.counted, era: k.era}
+	}
+
+	switch {
+	case said.counted == last.counted && (said.boot == last.boot || said.then == last.boot):
+		return last.era, true
+	case last.era != k.era && said.counted == k.numbered && said.boot == k.born:
+		return k.era, true
+	default:
+		return 0, false
+	}
+}
+
+// record takes what was said of the advertisement at a place, and gives
+// it another era, the next of eras, when its device may have started
+// again.
+func (k *kept) record(where place, said message, eras *uint64, there heard) {
+	era, on := k.follows(k.places[where], said)
+	if !on {
+		*eras++
+		era = *eras
+		k.era, k.born, k.numbered = era, said.boot, said.counted
+	}
+
+	k.what, k.head, k.boot, k.counted = advertised(said), said.head, said.then, said.counted
+	there.boot, there.counted, there.era = said.then, said.counted, era
+	k.places[where] = &there
 }
 
 // place is where an advertisement was heard to be.
@@ -217,6 +273,11 @@ type heard struct {
 	// ends is when it runs out, and refresh when to ask after it.
 	ends    time.Time
 	refresh time.Time
+	// boot and counted are the count last heard there, and era the era
+	// of the advertisement that was of.
+	boot    uint32
+	counted bool
+	era     uint64
 }
 
 // sending is one search to send.
@@ -514,7 +575,13 @@ func (b *Browser) take(link Link, from netip.Addr, said message) {
 			return
 		}
 
-		one = &kept{usn: said.usn, places: map[place]*heard{}}
+		b.eras++
+
+		one = &kept{
+			usn: said.usn, boot: said.boot, counted: said.counted,
+			era: b.eras, born: said.boot, numbered: said.counted,
+			places: map[place]*heard{},
+		}
 		b.kept[said.usn] = one
 	}
 
@@ -524,10 +591,9 @@ func (b *Browser) take(link Link, from netip.Addr, said message) {
 
 	// Asked after at three quarters of its time, so that a device whose
 	// announcements do not reach this host is not lost for that.
-	one.places[where] = &heard{
+	one.record(where, said, &b.eras, heard{
 		from: from, local: local(link, from), ends: now.Add(said.lasts), refresh: now.Add(said.lasts / 4 * 3),
-	}
-	one.what, one.head, one.boot, one.counted = advertised(said), said.head, said.boot, said.counted
+	})
 
 	b.settle(said.usn, one)
 }
@@ -804,15 +870,14 @@ type seen struct {
 	usn       string
 	what      string
 	head      string
-	boot      uint32
-	counted   bool
+	era       uint64
 	locations []Location
 }
 
 // seen is the advertisement as it is kept now.
 func (k *kept) seen() seen {
 	now := seen{
-		usn: k.usn, what: k.what, head: k.head, boot: k.boot, counted: k.counted,
+		usn: k.usn, what: k.what, head: k.head, era: k.era,
 		locations: make([]Location, 0, len(k.places)),
 	}
 
