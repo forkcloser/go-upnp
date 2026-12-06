@@ -253,14 +253,22 @@ func (l *link) Close() error {
 	return nil
 }
 
+// next is the next datagram that waits and fits: one that does not is
+// passed over whole, as ssdp.Link has it, and no part of it is read.
 func (l *link) next(from chan packet, into []byte) (int, netip.AddrPort, error) {
-	select {
-	case one := <-from:
-		return copy(into, one.datagram), one.from, nil
-	case <-l.closed:
-		return 0, netip.AddrPort{}, errUnplugged
-	case <-l.broken:
-		return 0, netip.AddrPort{}, l.severed
+	for {
+		select {
+		case one := <-from:
+			if len(one.datagram) > len(into) {
+				continue
+			}
+
+			return copy(into, one.datagram), one.from, nil
+		case <-l.closed:
+			return 0, netip.AddrPort{}, errUnplugged
+		case <-l.broken:
+			return 0, netip.AddrPort{}, l.severed
+		}
 	}
 }
 
