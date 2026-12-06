@@ -177,6 +177,11 @@ maker: a library for one maker's devices is written on it.
 - **An advertisement is what its name says.** An answer to a search names the type that
   was asked for, which for a device of a later version is not the type it has: the type
   is read from the USN, after the device's name.
+- **A goodbye under a type ends what the device answered under an earlier version.** A
+  device may answer a search for an earlier version under that version in its USN too,
+  as libupnp's devices do: that is another name than the one it announces, and is kept
+  as another advertisement. The device says goodbye under the version it has, once, and
+  that goodbye takes both.
 - **A later version serves for an earlier one,** here as in a description, and by the
   [same rule](../internal/urn/urn.go): a type has a version when it is a URN that ends
   with digits, and no other name has one.

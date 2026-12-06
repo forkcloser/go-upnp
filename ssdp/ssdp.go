@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/forkcloser/go-upnp/internal/urn"
 )
 
 // The search targets every device knows. Any device type, any service
@@ -487,25 +489,13 @@ func (b *Browser) take(link Link, from netip.Addr, said message) {
 		return
 	}
 
-	one := b.kept[said.usn]
-
 	if said.kind == goodbye {
-		if one == nil {
-			return
-		}
-
-		// A goodbye takes the places it was said from: an announcement is
-		// held to the address it came from, and so is its end.
-		for where, last := range one.places {
-			if where.link == link && last.from == from {
-				delete(one.places, where)
-			}
-		}
-
-		b.settle(said.usn, one)
+		b.depart(link, from, said.usn)
 
 		return
 	}
+
+	one := b.kept[said.usn]
 
 	where := place{link: link, url: said.location}
 
@@ -530,6 +520,49 @@ func (b *Browser) take(link Link, from netip.Addr, said message) {
 	one.what, one.head, one.boot, one.counted = advertised(said), said.head, said.boot, said.counted
 
 	b.settle(said.usn, one)
+}
+
+// depart takes the places a goodbye was said from: an announcement is
+// held to the address it came from, and so is its end. A goodbye under
+// a type is also the end of what is kept of the same device under an
+// earlier version of that type: a device answers a search for an
+// earlier version under that version, in its name too, and says goodbye
+// under the one it has, once. Called with the lock held.
+func (b *Browser) depart(link Link, from netip.Addr, usn string) {
+	for _, name := range append([]string{usn}, b.earlier(usn)...) {
+		one := b.kept[name]
+		if one == nil {
+			continue
+		}
+
+		for where, last := range one.places {
+			if where.link == link && last.from == from {
+				delete(one.places, where)
+			}
+		}
+
+		b.settle(name, one)
+	}
+}
+
+// earlier is the names kept of the device a name is of, under an
+// earlier version of the type it names. Called with the lock held.
+func (b *Browser) earlier(usn string) []string {
+	device, what, typed := strings.Cut(usn, "::")
+	if !typed || !urn.Serves(what, what) {
+		return nil
+	}
+
+	var names []string
+
+	for name := range b.kept {
+		of, under, _ := strings.Cut(name, "::")
+		if of == device && name != usn && urn.Serves(what, under) {
+			names = append(names, name)
+		}
+	}
+
+	return names
 }
 
 // advertised is what a message advertises. Its name says it, after the
