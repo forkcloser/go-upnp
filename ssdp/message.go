@@ -36,8 +36,10 @@ type message struct {
 	location string
 	lasts    time.Duration
 	// boot is the device's count of its starts, when counted says it
-	// gave one; head its headers as they were heard.
+	// gave one, and then the count it goes on under: another one in an
+	// update that announces it. head is its headers as they were heard.
 	boot    uint32
+	then    uint32
 	counted bool
 	head    string
 }
@@ -88,7 +90,7 @@ func read(datagram []byte, from netip.Addr) (message, bool) {
 		kind: alive, usn: header.Get("Usn"), what: header.Get("St"),
 		lasts: age(header.Values("Cache-Control")), head: string(datagram[len(first):]),
 	}
-	heard.boot, heard.counted = booted(header)
+	heard.boot, heard.then, heard.counted = counts(header)
 
 	if announced {
 		heard.what = header.Get("Nt")
@@ -123,15 +125,35 @@ func headers(head string) textproto.MIMEHeader {
 	return header
 }
 
-// booted is the count of its starts a device gives in its headers,
-// BOOTID.UPNP.ORG, when it gives one.
-func booted(header textproto.MIMEHeader) (uint32, bool) {
-	count, err := strconv.ParseUint(strings.TrimSpace(header.Get("Bootid.upnp.org")), 10, 31)
+// counts is the count of its starts a device gives in its headers,
+// BOOTID.UPNP.ORG, when it gives one, and the count it goes on under:
+// the NEXTBOOTID.UPNP.ORG of an ssdp:update, which is what an update
+// announces, and the same count in anything else.
+func counts(header textproto.MIMEHeader) (boot, then uint32, counted bool) {
+	if boot, counted = count(header.Get("Bootid.upnp.org")); !counted {
+		return 0, 0, false
+	}
+
+	then = boot
+
+	if strings.EqualFold(header.Get("Nts"), "ssdp:update") {
+		if next, announced := count(header.Get("Nextbootid.upnp.org")); announced {
+			then = next
+		}
+	}
+
+	return boot, then, true
+}
+
+// count is a count of starts as the standard writes one: thirty-one
+// bits, in decimal.
+func count(written string) (uint32, bool) {
+	value, err := strconv.ParseUint(strings.TrimSpace(written), 10, 31)
 	if err != nil {
 		return 0, false
 	}
 
-	return uint32(count), true
+	return uint32(value), true
 }
 
 // located is the URL of a description, when it is one that may be asked

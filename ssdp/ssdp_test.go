@@ -1828,6 +1828,264 @@ func TestACountOfStarts(t *testing.T) {
 	}
 }
 
+// TestAnUpdate: a device that says with an ssdp:update the count it goes
+// on under has not started again when it is next heard under it, as the
+// standard has it: the count announced replaces the one recorded. It was
+// told as changed. A count that was not announced is a change still, and
+// so is an update from another count than the one recorded.
+func TestAnUpdate(t *testing.T) {
+	t.Parallel()
+
+	lan, _, browser := network(t, ssdp.Config{})
+	device := lan.Device(address("192.0.2.20"))
+	device.Mute(true)
+
+	calls, done, _ := browsing(t, browser, ssdp.All)
+
+	alive := func(count string) string {
+		return said("alive", "uuid:1", "upnp:rootdevice", lightAt, "BOOTID.UPNP.ORG: "+count+"\r\n")
+	}
+	update := func(count, then string) string {
+		return said(
+			"update", "uuid:1", "upnp:rootdevice", lightAt,
+			"BOOTID.UPNP.ORG: "+count+"\r\nNEXTBOOTID.UPNP.ORG: "+then+"\r\n",
+		)
+	}
+
+	// What is told is told in the order of the names: a change of uuid:1
+	// would be told ahead of another that is found after it was said.
+	unchanged := func(other string) {
+		t.Helper()
+
+		device.Say(said("alive", other, "upnp:rootdevice", lightAt, ""))
+
+		if one := next(t, calls, done); one.change != ssdp.Found || one.of.USN != other {
+			count, _ := one.of.Boot()
+			t.Fatalf("told %s of %s with the boot %d, want nothing told of it", one.change, one.of.USN, count)
+		}
+	}
+
+	device.Say(alive("7"))
+
+	if count, _ := next(t, calls, done).of.Boot(); count != 7 {
+		t.Fatalf("found with the boot %d", count)
+	}
+
+	// Announced, twice as a device on a lossy network says it, and then
+	// heard under it.
+	device.Say(update("7", "8"))
+	device.Say(update("7", "8"))
+	device.Say(alive("8"))
+	unchanged("uuid:2")
+
+	// Not announced.
+	device.Say(alive("9"))
+
+	if one := next(t, calls, done); one.change != ssdp.Changed || one.of.USN != "uuid:1" {
+		t.Fatalf("a count that was not announced: told %s of %s", one.change, one.of.USN)
+	}
+
+	// Announced from 11, when 9 is the one recorded: the device started
+	// again in between, and goes on under 12.
+	device.Say(update("11", "12"))
+
+	one := next(t, calls, done)
+	if count, counted := one.of.Boot(); one.change != ssdp.Changed || one.of.USN != "uuid:1" || !counted ||
+		count != 12 {
+		t.Fatalf(
+			"an update from another count: told %s of %s with the boot %d, %t",
+			one.change,
+			one.of.USN,
+			count,
+			counted,
+		)
+	}
+
+	device.Say(alive("12"))
+	unchanged("uuid:3")
+
+	// An update that announces no count that can be read is the count it
+	// has.
+	device.Say(
+		said("update", "uuid:1", "upnp:rootdevice", lightAt, "BOOTID.UPNP.ORG: 12\r\nNEXTBOOTID.UPNP.ORG: soon\r\n"),
+	)
+	unchanged("uuid:4")
+}
+
+// TestAnUpdateOnTwoLinks: an update holds where it was heard. A device
+// heard on two links that announces its count on both has not started
+// again on either; one whose update reached one link alone is told as
+// changed when the other hears it under the new count; and one that
+// started again is told so once, not once a link.
+func TestAnUpdateOnTwoLinks(t *testing.T) {
+	t.Parallel()
+
+	lan, host, browser := network(t, ssdp.Config{})
+	other := ssdptest.NewLAN()
+	host.Plug(other, "en1", 2, prefix("198.51.100.1/24"))
+
+	here, there := lan.Device(address("192.0.2.20")), other.Device(address("192.0.2.20"))
+	here.Mute(true)
+	there.Mute(true)
+
+	calls, done, _ := browsing(t, browser, ssdp.All)
+
+	alive := func(count string) string {
+		return said("alive", "uuid:1", "upnp:rootdevice", lightAt, "BOOTID.UPNP.ORG: "+count+"\r\n")
+	}
+	update := func(count, then string) string {
+		return said(
+			"update", "uuid:1", "upnp:rootdevice", lightAt,
+			"BOOTID.UPNP.ORG: "+count+"\r\nNEXTBOOTID.UPNP.ORG: "+then+"\r\n",
+		)
+	}
+	told := func(what string, change ssdp.Change, places int) {
+		t.Helper()
+
+		one := next(t, calls, done)
+		if one.change != change || one.of.USN != "uuid:1" || len(one.of.Locations) != places {
+			t.Fatalf("%s: told %s of %s at %d places", what, one.change, one.of.USN, len(one.of.Locations))
+		}
+	}
+	// As in TestAnUpdate: a change of uuid:1 would be told ahead of
+	// another found after it on the same link. What two links say is
+	// heard in no order.
+	unchanged := func(what, marker string, on *ssdptest.Device) {
+		t.Helper()
+
+		on.Say(said("alive", marker, "upnp:rootdevice", lightAt, ""))
+
+		if one := next(t, calls, done); one.change != ssdp.Found || one.of.USN != marker {
+			t.Fatalf("%s: told %s of %s, want nothing told of it", what, one.change, one.of.USN)
+		}
+	}
+
+	here.Say(alive("7"))
+	told("heard on one link", ssdp.Found, 1)
+	there.Say(alive("7"))
+	told("heard on the other", ssdp.Changed, 2)
+
+	// Announced on both.
+	here.Say(update("7", "8"))
+	there.Say(update("7", "8"))
+	there.Say(alive("8"))
+	here.Say(alive("8"))
+	unchanged("announced on both links", "uuid:2", here)
+
+	// Announced on one: on the other it is under a count not announced
+	// there.
+	here.Say(update("8", "9"))
+	here.Say(alive("9"))
+	unchanged("announced on one link, and heard there", "uuid:3", here)
+	there.Say(alive("9"))
+	told("heard where the update did not reach", ssdp.Changed, 2)
+
+	// Started again: told when the first link hears it, and no more.
+	here.Say(alive("12"))
+	told("started again", ssdp.Changed, 2)
+	there.Say(alive("12"))
+	unchanged("started again, heard on the other link", "uuid:4", there)
+}
+
+// TestAStartHeardOnTwoLinks: a device that started again is told so
+// once, when the first of its two links hears it, and the other joins
+// it under the count it started with. Under the count the device came
+// to since, by an update the other link did not hear, it is told as
+// changed there: an update holds where it was heard.
+func TestAStartHeardOnTwoLinks(t *testing.T) {
+	t.Parallel()
+
+	alive := func(usn, count string) string {
+		return said("alive", usn, "upnp:rootdevice", lightAt, "BOOTID.UPNP.ORG: "+count+"\r\n")
+	}
+	update := func(count, then string) string {
+		return said(
+			"update", "uuid:1", "upnp:rootdevice", lightAt,
+			"BOOTID.UPNP.ORG: "+count+"\r\nNEXTBOOTID.UPNP.ORG: "+then+"\r\n",
+		)
+	}
+
+	// Each is said on the link that heard the start first, or on the
+	// other, and is told as a change or not at all.
+	type step struct {
+		other   bool
+		says    string
+		changed bool
+	}
+
+	for name, steps := range map[string][]step{
+		"an update the other link missed": {
+			{says: alive("uuid:1", "12"), changed: true},
+			{says: update("12", "13")},
+			{says: alive("uuid:1", "13")},
+			{other: true, says: alive("uuid:1", "13"), changed: true},
+		},
+		"the start heard on the other link after an update it missed": {
+			{says: alive("uuid:1", "12"), changed: true},
+			{says: update("12", "13")},
+			{says: alive("uuid:1", "13")},
+			{other: true, says: alive("uuid:1", "12")},
+			{other: true, says: alive("uuid:1", "13"), changed: true},
+		},
+		"an update on the link that heard the start second": {
+			{says: alive("uuid:1", "12"), changed: true},
+			{other: true, says: update("12", "13")},
+			{other: true, says: alive("uuid:1", "13")},
+			{says: alive("uuid:1", "13"), changed: true},
+		},
+		"the count before the start heard once more on the other link": {
+			{says: alive("uuid:1", "12"), changed: true},
+			{other: true, says: alive("uuid:1", "7")},
+			{other: true, says: alive("uuid:1", "12")},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			lan, host, browser := network(t, ssdp.Config{})
+			far := ssdptest.NewLAN()
+			host.Plug(far, "en1", 2, prefix("198.51.100.1/24"))
+
+			here, there := lan.Device(address("192.0.2.20")), far.Device(address("192.0.2.20"))
+			here.Mute(true)
+			there.Mute(true)
+
+			calls, done, _ := browsing(t, browser, ssdp.All)
+
+			here.Say(alive("uuid:1", "7"))
+			next(t, calls, done)
+			there.Say(alive("uuid:1", "7"))
+			next(t, calls, done)
+
+			for at, step := range steps {
+				device := here
+				if step.other {
+					device = there
+				}
+
+				device.Say(step.says)
+
+				// As in TestAnUpdate: a change of uuid:1 would be told
+				// ahead of another that is found after it was said, on
+				// the same link: what two links say is heard in no order.
+				want, usn := ssdp.Changed, "uuid:1"
+				if !step.changed {
+					want, usn = ssdp.Found, "uuid:"+strconv.Itoa(at+2)
+					device.Say(alive(usn, "1"))
+				}
+
+				if one := next(t, calls, done); one.change != want || one.of.USN != usn {
+					count, _ := one.of.Boot()
+					t.Fatalf(
+						"step %d: told %s of %s with the boot %d, want %s of %s",
+						at, one.change, one.of.USN, count, want, usn,
+					)
+				}
+			}
+		})
+	}
+}
+
 // TestWhatAHandlerIsHanded: its own, to do with as it likes: what it
 // does to it changes nothing of what it is told next.
 func TestWhatAHandlerIsHanded(t *testing.T) {

@@ -37,11 +37,11 @@ type telling struct {
 // Browse tells handle of what is advertised under a search target:
 // first what the Browser already knows of, then what answers the search
 // it sends and what devices announce, each as Found; each one that is
-// no longer where it was, or whose device started again, as Changed;
-// each one that said goodbye, ran out without being said again, or was
-// heard on a link that is gone, as Lost, with what it last was. Calls
-// come one at a time, on the goroutine that called Browse, for as long
-// as ctx lasts.
+// no longer where it was, or whose device may have started again, as
+// Changed; each one that said goodbye, ran out without being said
+// again, or was heard on a link that is gone, as Lost, with what it
+// last was. Calls come one at a time, on the goroutine that called
+// Browse, for as long as ctx lasts.
 //
 // A type is found at the version asked for or a later one. Space
 // around the target is no part of it. The search is sent on every link,
@@ -167,5 +167,5 @@ func (b *Browser) look(browsing *browse) []telling {
 // same says whether an advertisement is where it was and its device has
 // not started again: what a handler is told of when it is not.
 func same(one, other seen) bool {
-	return one.boot == other.boot && one.counted == other.counted && slices.Equal(one.locations, other.locations)
+	return one.era == other.era && slices.Equal(one.locations, other.locations)
 }
