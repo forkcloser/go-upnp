@@ -294,6 +294,52 @@ func TestWhatASearchFinds(t *testing.T) {
 	}
 }
 
+// TestAGoodbyeUnderALaterVersion: a device answers a search for an
+// earlier version of its type under that version, in its name too, as
+// the standard has it and libupnp's devices do, and says goodbye under
+// the version it has. That goodbye is the end of what it answered, and
+// of nothing else: not of a later version, nor of another device.
+func TestAGoodbyeUnderALaterVersion(t *testing.T) {
+	t.Parallel()
+
+	lan, _, browser := network(t, ssdp.Config{})
+
+	kind := strings.TrimSuffix(lightType, "1")
+	other := "uuid:00000000-0000-4000-8000-000000000002"
+
+	// What the light answers with, asked for the first version. It is the
+	// second, and what else is heard is said by hand.
+	device := lan.Device(
+		address("192.0.2.20"),
+		ssdptest.Advert{USN: lightUDN + "::" + lightType, Type: lightType, Location: lightAt, MaxAge: 1800},
+	)
+
+	calls, done, _ := browsing(t, browser, lightType)
+
+	if found := next(t, calls, done); found.change != ssdp.Found || found.of.USN != lightUDN+"::"+lightType {
+		t.Fatalf("told %s of %s, want the answer found", found.change, found.of.USN)
+	}
+
+	device.Mute(true)
+
+	for _, usn := range []string{lightUDN + "::" + kind + "3", other + "::" + lightType} {
+		_, what, _ := strings.Cut(usn, "::")
+		device.Say(said("alive", usn, what, lightAt, ""))
+
+		if found := next(t, calls, done); found.change != ssdp.Found || found.of.USN != usn {
+			t.Fatalf("told %s of %s, want %s found", found.change, found.of.USN, usn)
+		}
+	}
+
+	device.Say(said("byebye", lightUDN+"::"+kind+"2", kind+"2", "", ""))
+
+	if lost := next(t, calls, done); lost.change != ssdp.Lost || lost.of.USN != lightUDN+"::"+lightType {
+		t.Fatalf("told %s of %s, want what was answered under the first version lost", lost.change, lost.of.USN)
+	}
+
+	nothing(t, calls)
+}
+
 // TestAnnouncements: a device that answers no search is found when it
 // announces itself, and lost when it says goodbye, with what it was.
 func TestAnnouncements(t *testing.T) {
