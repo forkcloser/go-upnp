@@ -231,6 +231,7 @@ func (s *Subscriber) Watch(
 		return fmt.Errorf("subscribing to %s: %w", service.Type, context.Cause(ctx))
 	}
 
+	// #nosec G125 -- name is the hex of random bytes: one segment, with nothing to escape
 	if err = watching.subscribe(ctx, reached.JoinPath(name).String()); err != nil {
 		return fmt.Errorf("subscribing to %s: %w", service.Type, err)
 	}
