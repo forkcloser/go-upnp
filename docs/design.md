@@ -64,8 +64,8 @@ maker: a library for one maker's devices is written on it.
    environment, no log. A `Watch` runs on the goroutine that called it, and a
    `Subscriber` holds a subscription for as long as its `Watch` lasts; the one goroutine
    `upnp` starts sees a subscription through when its context ends while it is asked
-   for, and is let go, not waited for, when that asking ends. An `ssdp.Browser` listens
-   on goroutines of its own from `Open` to `Close`, and on nothing after.
+   for, and runs none of `upnp`'s code once that `Watch` has returned. An `ssdp.Browser`
+   listens on goroutines of its own from `Open` to `Close`, and on nothing after.
 10. **Watching is one call, and a loss is said.** `Watch` subscribes, tells how things
     stand and then every change, in order, renews ahead of the subscription's end, and
     unsubscribes when it returns. When the subscription can be trusted no more it
